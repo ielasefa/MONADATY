@@ -12,6 +12,7 @@ import { randomUUID } from "crypto";
 import { getAppUrl } from "@/lib/env-validator";
 import { INVOICE_ROOT } from "@/lib/invoice-storage";
 import { getSiteSettings } from "@/lib/db";
+import { getLanguage, getTranslation, loadTranslations } from "@/lib/translations";
 
 export async function POST(req: NextRequest) {
   const csrfError = requireOrigin(req);
@@ -86,10 +87,12 @@ export async function POST(req: NextRequest) {
       updatedAt: order.updatedAt.toISOString(),
     };
 
-    const invoiceDate = new Date().toLocaleDateString("en-US", {
+    const [lang, invoiceCopy] = await Promise.all([getLanguage(), loadTranslations("invoice")]);
+    const invoiceDate = new Date().toLocaleDateString({ en: "en-GB", fr: "fr-FR", ar: "ar-MA" }[lang], {
       year: "numeric",
       month: "long",
       day: "numeric",
+      timeZone: "Africa/Casablanca",
     });
 
     await fs.mkdir(INVOICE_ROOT, { recursive: true });
@@ -120,6 +123,16 @@ export async function POST(req: NextRequest) {
       invoiceDate,
       qrDataUrl,
       logoUrl,
+      lang,
+      translations: {
+        ...Object.fromEntries(Object.keys(invoiceCopy).map(key => [key, getTranslation(invoiceCopy, key, lang)])),
+        company_name: "ELASRI BUSINESS",
+        terms_body: {
+          en: "Please keep this document for your records.",
+          fr: "Veuillez conserver ce document pour vos archives.",
+          ar: "يرجى الاحتفاظ بهذه الوثيقة لسجلاتكم.",
+        }[lang],
+      },
     });
 
     // Buffer rendering stays entirely in Node and avoids the Web Stream/Node

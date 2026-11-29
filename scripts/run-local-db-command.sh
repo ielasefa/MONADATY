@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+runtime=false
+if [[ "${1:-}" == --runtime ]]; then
+  runtime=true
+  shift
+fi
+
 local_database_url="$(node -e '
   const { loadEnvConfig } = require("@next/env");
   loadEnvConfig(process.cwd(), true, { info() {}, error: console.error });
-  process.stdout.write(process.env.LOCAL_DATABASE_URL || "postgresql://postgres@127.0.0.1:5432/monadaty?sslmode=disable");
-')"
+  const runtimeUrl = process.argv[1] === "true" && process.env.LOCAL_RUNTIME_DATABASE_URL;
+  process.stdout.write(runtimeUrl || process.env.LOCAL_DATABASE_URL || "postgresql://postgres@127.0.0.1:5432/monadaty?sslmode=disable");
+' "$runtime")"
 
 database_host="$(node -e '
   const value = process.argv[1];
@@ -15,7 +22,7 @@ database_host="$(node -e '
 ' "$local_database_url")"
 
 case "$database_host" in
-  localhost|127.0.0.1|::1) ;;
+  localhost|127.0.0.1|'[::1]') ;;
   *)
     echo "ERROR: Refusing local database command for non-loopback host: $database_host" >&2
     exit 1

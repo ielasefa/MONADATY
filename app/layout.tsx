@@ -117,6 +117,7 @@ export default async function RootLayout({
       <body>
         <script
           type="application/ld+json"
+          nonce={headersList.get("x-nonce") ?? undefined}
           dangerouslySetInnerHTML={{
             __html: JSON.stringify([
               {
@@ -132,7 +133,7 @@ export default async function RootLayout({
                 name: siteName,
                 url: siteUrl,
               },
-            ]),
+            ]).replace(/</g, "\\u003c"),
           }}
         />
         <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-burgundy focus:px-6 focus:py-3 focus:text-sm focus:font-semibold focus:text-white focus:outline-none" aria-label={skipLabel}>

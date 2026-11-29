@@ -3,6 +3,7 @@ import { getLanguage, getTranslation, loadTranslations } from "@/lib/translation
 import { getCollectionShowcaseStats } from "@/lib/db";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { resolveDatabaseProductImage } from "@/lib/product-images";
+import { groupCustomers, orderCustomerKey } from "@/lib/customers";
 import { prisma } from "@/lib/prisma";
 import { DashboardClient } from "./DashboardClient";
 
@@ -152,12 +153,12 @@ export default async function AdminDashboardPage() {
     prisma.order.count({ where: { createdAt: { gte: todayStart } } }),
     prisma.order.count({ where: { createdAt: { gte: monthStart } } }),
     prisma.order.findMany({
-      where: { paymentStatus: "paid" },
+      where: { paymentStatus: "paid", orderStatus: { notIn: ["cancelled", "refunded"] } },
       select: { total: true, createdAt: true },
     }),
     prisma.order.findMany({
       where: { createdAt: { gte: thirtyDaysAgo } },
-      select: { createdAt: true, customerEmail: true },
+      select: { createdAt: true, orderNumber: true, phone: true, customerEmail: true },
       orderBy: { createdAt: "asc" },
     }),
     prisma.order.findMany({
@@ -189,7 +190,7 @@ export default async function AdminDashboardPage() {
   const orderCounts = new Map(orderStatusRows.map((row) => [row.orderStatus, row._count._all]));
   const paymentCounts = new Map(paymentStatusRows.map((row) => [row.paymentStatus, row._count._all]));
   const totalOrders = orderStatusRows.reduce((sum, row) => sum + row._count._all, 0);
-  const paidOrderCount = paymentCounts.get("paid") ?? 0;
+  const paidOrderCount = paidOrders.length;
 
   const totalRevenue = paidOrders.reduce((sum, order) => sum + parsePrice(order.total), 0);
   const todayRevenue = paidOrders
@@ -199,57 +200,9 @@ export default async function AdminDashboardPage() {
     .filter((order) => order.createdAt >= monthStart)
     .reduce((sum, order) => sum + parsePrice(order.total), 0);
 
-  const recentCustomerEmails = new Set(recentOrders.map((order) => order.customerEmail));
-  const customerMap = new Map<
-    string,
-    {
-      email: string;
-      name: string;
-      firstName: string;
-      lastName: string;
-      phone: string;
-      city: string;
-      address: string;
-      postalCode: string;
-      totalOrders: number;
-      totalSpent: number;
-      avgOrderValue: number;
-      lastOrderNumber: string;
-      lastOrderDate: string;
-      createdAt: string;
-    }
-  >();
-
-  for (const order of customerOrders) {
-    const amount = parsePrice(order.total);
-    const existing = customerMap.get(order.customerEmail);
-    if (existing) {
-      existing.totalOrders += 1;
-      existing.totalSpent += amount;
-      existing.avgOrderValue = existing.totalSpent / existing.totalOrders;
-      continue;
-    }
-
-    const parts = order.customerName.trim().split(/\s+/);
-    customerMap.set(order.customerEmail, {
-      email: order.customerEmail,
-      name: order.customerName,
-      firstName: parts[0] || "",
-      lastName: parts.slice(1).join(" "),
-      phone: order.phone,
-      city: order.city,
-      address: order.address,
-      postalCode: order.postalCode,
-      totalOrders: 1,
-      totalSpent: amount,
-      avgOrderValue: amount,
-      lastOrderNumber: order.orderNumber,
-      lastOrderDate: order.createdAt.toISOString(),
-      createdAt: order.createdAt.toISOString(),
-    });
-  }
-
-  const latestCustomers = [...customerMap.values()].slice(0, 5);
+  const recentCustomerKeys = new Set(recentOrders.map(orderCustomerKey));
+  const customers = groupCustomers(customerOrders);
+  const latestCustomers = customers.slice(0, 5);
 
   const activeInventoryProducts = products.filter((product) => product.status !== "Archived");
   const allLowStockProducts = activeInventoryProducts.filter(
@@ -346,8 +299,8 @@ export default async function AdminDashboardPage() {
         revenueThisMonth={revenueThisMonth}
         ordersToday={ordersToday}
         ordersThisMonth={ordersThisMonth}
-        customerCount={customerMap.size}
-        newCustomers30Days={recentCustomerEmails.size}
+        customerCount={customers.length}
+        newCustomers30Days={recentCustomerKeys.size}
         pendingOrders={orderCounts.get("pending") ?? 0}
         processingOrders={orderCounts.get("processing") ?? 0}
         deliveredOrders={orderCounts.get("delivered") ?? 0}

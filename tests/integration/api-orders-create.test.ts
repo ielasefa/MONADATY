@@ -13,8 +13,9 @@ vi.mock("@/lib/csrf", () => ({
 vi.mock("@/lib/auth", () => ({
   getAuthenticatedAdmin: () => mockGetAuthenticatedAdmin(),
 }));
-vi.mock("@/lib/rate-limiter", () => ({
-  rateLimit: (...args: unknown[]) => mockRateLimit(...args),
+vi.mock("@/lib/shared-rate-limit", () => ({
+  consumeRateLimit: async (...args: unknown[]) => ({ allowed: !mockRateLimit(...args), retryAfter: 60 }),
+  getTrustedClientIp: () => null,
 }));
 vi.mock("@/lib/orders", () => ({
   createOrder: (input: unknown) => mockCreateOrder(input),
@@ -100,6 +101,7 @@ describe("POST /api/orders/create", () => {
 
     const res = await POST(makeRequest(validBody) as never);
     expect(res.status).toBe(429);
+    expect(mockGetOrderByIdempotencyKey).not.toHaveBeenCalled();
   });
 
   it("rejects missing customer name", async () => {
@@ -207,7 +209,7 @@ describe("POST /api/orders/create", () => {
   });
 
   it("recovers a committed order before applying the new-write rate limit", async () => {
-    mockRateLimit.mockReturnValueOnce(true);
+    mockRateLimit.mockImplementation(scope => scope === "checkout-create");
     mockGetOrderByIdempotencyKey.mockResolvedValueOnce({
       orderNumber: "MON-RECOVERED",
       id: "order-recovered",
@@ -225,7 +227,8 @@ describe("POST /api/orders/create", () => {
     const res = await POST(makeRequest(validBody) as never);
     expect(res.status).toBe(200);
     expect((await res.json()).order.orderNumber).toBe("MON-RECOVERED");
-    expect(mockRateLimit).not.toHaveBeenCalled();
+    expect(mockRateLimit).toHaveBeenCalledWith("checkout-request", "all", 300);
+    expect(mockRateLimit).not.toHaveBeenCalledWith("checkout-create", expect.anything(), expect.anything());
     expect(mockCreateOrder).not.toHaveBeenCalled();
   });
 

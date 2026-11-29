@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { cache } from "react";
+import { getCustomerOrderIds } from "@/lib/customers";
 import { unstable_cache } from "next/cache";
 import type { ProductData, CollectionData, SiteSettings } from "@/types";
 import { logError, logWarning } from "@/lib/logger";
@@ -509,16 +510,20 @@ import type { StoredOrder, StoredOrderItem } from "@/types";
 type GetOrdersOptions = {
   take?: number;
   skip?: number;
+  customerKey?: string;
 };
 
 export async function getOrders(options: GetOrdersOptions = {}): Promise<StoredOrder[]> {
-  const { take = 50, skip = 0 } = options;
+  const { take = 50, skip = 0, customerKey } = options;
   try {
+    const ids = customerKey === undefined ? undefined : await getCustomerOrderIds(customerKey);
+    if (ids?.length === 0) return [];
     const rows = await prisma.order.findMany({
-      include: { items: true, customer: true },
-      orderBy: { createdAt: "desc" },
-      take,
-      skip,
+      include: { items: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      where: ids ? { id: { in: ids } } : undefined,
+      take: ids ? undefined : take,
+      skip: ids ? undefined : skip,
     });
     return rows.map((order) => ({
       id: order.id,

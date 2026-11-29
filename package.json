@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "npm run db:start && bash scripts/run-local-db-command.sh next dev",
+    "dev": "npm run db:start && bash scripts/run-local-db-command.sh --runtime next dev",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
@@ -30,9 +30,9 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "^7.8.0",
-    "@prisma/client": "^7.8.0",
-    "@react-pdf/renderer": "^4.5.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@react-pdf/renderer": "4.9.2",
     "@supabase/server": "^1.4.1",
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.112.3",
@@ -41,7 +41,7 @@
     "dotenv": "^17.4.2",
     "framer-motion": "^12.42.2",
     "google-auth-library": "^11.3.4",
-    "next": "15.5.23",
+    "next": "15.5.29",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -56,15 +56,24 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.5",
-    "@vitest/coverage-v8": "^2.1.9",
+    "@vitest/coverage-v8": "5.1.2",
     "autoprefixer": "^10.4.21",
     "eslint": "^8.57.0",
-    "eslint-config-next": "15.5.23",
-    "postcss": "^8.5.3",
-    "prisma": "^7.8.0",
+    "eslint-config-next": "15.5.29",
+    "postcss": "^8.5.34",
+    "prisma": "7.10.1",
     "tailwindcss": "^3.4.17",
     "tsx": "4.23.12",
     "typescript": "^5.8.3",
-    "vitest": "^2.1.9"
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "8.5.34"
+    },
+    "@prisma/config": {
+      "effect": "^3.22.5"
+    },
+    "brace-expansion@^1.1.0": "1.1.22"
   }
 }

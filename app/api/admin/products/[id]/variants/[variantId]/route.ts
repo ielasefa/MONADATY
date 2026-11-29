@@ -2,6 +2,7 @@ import { logError } from "@/lib/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth-guard";
+import { hasInventoryPermission } from "@/lib/inventory-api";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { requireOrigin } from "@/lib/csrf";
 
@@ -57,6 +58,11 @@ export async function PUT(
 
     const body = await request.json();
     const { name, size, price, salePrice, stock, sku, barcode, image, weight, sortOrder, status, isDefault } = body;
+
+    if (typeof stock === "number" && Math.max(0, Math.floor(stock)) !== existing.stock &&
+        !await hasInventoryPermission(admin, "inventory")) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     // Check SKU uniqueness
     if (sku?.trim() && sku.trim() !== existing.sku) {

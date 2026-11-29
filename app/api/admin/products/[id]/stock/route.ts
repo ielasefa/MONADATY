@@ -5,7 +5,7 @@ import { adjustProductStock, ProductStockError } from "@/lib/product-stock";
 import { logError } from "@/lib/logger";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const guard = await authGuard(request);
+  const guard = await authGuard(request, "inventory");
   if (guard instanceof NextResponse) return guard;
   let body: { delta?: unknown; operationId?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid JSON", code: "INVALID_ADJUSTMENT" }, { status: 400 }); }

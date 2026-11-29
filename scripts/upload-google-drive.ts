@@ -1,6 +1,7 @@
 #!/usr/bin/env -S tsx
 
 import "dotenv/config";
+import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, readdirSync, statSync, openAsBlob } from "fs";
 import { createHash } from "crypto";
 import path from "path";
@@ -15,29 +16,35 @@ function required(name: string): string {
 }
 
 async function upload() {
-  // Authorize as the Drive owner; refresh tokens keep monthly jobs unattended.
-  const auth = new OAuth2Client(required("GOOGLE_DRIVE_CLIENT_ID"), required("GOOGLE_DRIVE_CLIENT_SECRET"));
-  auth.setCredentials({ refresh_token: required("GOOGLE_DRIVE_REFRESH_TOKEN") });
-  const folderId = required("GOOGLE_DRIVE_ID");
   const argument = process.argv[2];
   const latest = !argument && existsSync(backupDir)
-    ? readdirSync(backupDir).filter(f => /^monadaty-backup-.*\.sql\.gz$/.test(f)).sort().at(-1)
+    ? readdirSync(backupDir).filter(f => /^monadaty-backup-.*\.sql\.gz\.cms$/.test(f)).sort().at(-1)
     : undefined;
   const filename = argument || latest;
-  if (!filename) throw new Error("No database backup found. Create a backup before uploading.");
+  if (!filename?.endsWith(".cms")) throw new Error("Provide a backup encrypted as a CMS archive.");
   const filePath = path.resolve(backupDir, filename);
   if (!existsSync(filePath) || !statSync(filePath).isFile() || statSync(filePath).size === 0) {
     throw new Error("Backup file is missing or empty.");
   }
+  try {
+    execFileSync("openssl", ["cms", "-cmsout", "-noout", "-inform", "DER", "-in", filePath], { stdio: "ignore" });
+  } catch {
+    throw new Error("The backup is not a valid CMS archive or OpenSSL is unavailable.");
+  }
+
+  const auth = new OAuth2Client(required("GOOGLE_DRIVE_CLIENT_ID"), required("GOOGLE_DRIVE_CLIENT_SECRET"));
+  auth.setCredentials({ refresh_token: required("GOOGLE_DRIVE_REFRESH_TOKEN") });
+  const folderId = required("GOOGLE_DRIVE_ID");
   const { token } = await auth.getAccessToken();
   if (!token) throw new Error("Google authorization did not return an access token.");
   const size = statSync(filePath).size;
+  const contentType = "application/pkcs7-mime";
   const start = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,md5Checksum&supportsAllDrives=true", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json; charset=UTF-8",
-      "X-Upload-Content-Type": "application/gzip",
+      "X-Upload-Content-Type": contentType,
       "X-Upload-Content-Length": String(size),
     },
     body: JSON.stringify({ name: path.basename(filePath), parents: [folderId] }),
@@ -50,8 +57,8 @@ async function upload() {
   }
   const response = await fetch(uploadUrl, {
     method: "PUT",
-    headers: { "Content-Type": "application/gzip", "Content-Length": String(size) },
-    body: await openAsBlob(filePath, { type: "application/gzip" }),
+    headers: { "Content-Type": contentType, "Content-Length": String(size) },
+    body: await openAsBlob(filePath, { type: contentType }),
     signal: AbortSignal.timeout(10 * 60_000),
   });
   if (!response.ok) throw new Error(`Google Drive upload failed (HTTP ${response.status}).`);

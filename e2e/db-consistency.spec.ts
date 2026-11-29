@@ -1,5 +1,6 @@
 import { test, expect, Page } from "@playwright/test";
 
+const ORIGIN = new URL(process.env.PLAYWRIGHT_BASE_URL || "http://localhost:3458").origin;
 const ADMIN_EMAIL = process.env.TEST_ADMIN_EMAIL || "admin@monadaty.com";
 const ADMIN_PASSWORD = process.env.TEST_ADMIN_PASSWORD || "change-this-to-a-strong-password";
 
@@ -41,7 +42,7 @@ test.describe("Database Consistency", () => {
         collectionId: null,
         published: true,
       },
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect([200, 201]).toContain(createRes.status());
     const createBody = await createRes.json();
@@ -49,7 +50,7 @@ test.describe("Database Consistency", () => {
     expect(productId).toBeTruthy();
 
     const getRes = await page.request.get(`/api/admin/products/${productId}`, {
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect(getRes.status()).toBe(200);
     const getBody = await getRes.json();
@@ -80,7 +81,7 @@ test.describe("Database Consistency", () => {
         description: "Original description",
         published: true,
       },
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect([200, 201]).toContain(createRes.status());
     const createBody = await createRes.json();
@@ -96,12 +97,12 @@ test.describe("Database Consistency", () => {
         published: false,
         images: [],
       },
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect([200, 201]).toContain(updateRes.status());
 
     const getRes = await page.request.get(`/api/admin/products/${productId}`, {
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect(getRes.status()).toBe(200);
     const getBody = await getRes.json();
@@ -130,7 +131,7 @@ test.describe("Database Consistency", () => {
         description: "Delete verification test",
         published: true,
       },
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect([200, 201]).toContain(createRes.status());
     const createBody = await createRes.json();
@@ -141,19 +142,19 @@ test.describe("Database Consistency", () => {
     console.log(`Created product ID: ${productId}`);
 
     const preGetRes = await page.request.get(`/api/admin/products/${productId}`, {
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect(preGetRes.status()).toBe(200);
     console.log(`Pre-delete API state: FOUND ✅`);
 
     const deleteRes = await page.request.delete(`/api/admin/products/${productId}`, {
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     console.log(`Delete API response: ${deleteRes.status()}`);
     expect(deleteRes.status()).toBe(200);
 
     const postGetRes = await page.request.get(`/api/admin/products/${productId}`, {
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     console.log(`Post-delete API state: ${postGetRes.status() === 404 ? "DELETED ✅" : `STILL EXISTS (${postGetRes.status()}) ❌`}`);
     expect(postGetRes.status()).toBe(404);
@@ -176,7 +177,7 @@ test.describe("Database Consistency", () => {
           description: "Bulk consistency test",
           published: true,
         },
-        headers: { Origin: "http://localhost:3458" },
+        headers: { Origin: ORIGIN },
       });
       expect([200, 201]).toContain(res.status());
       const body = await res.json();
@@ -188,13 +189,13 @@ test.describe("Database Consistency", () => {
 
     const archiveRes = await page.request.post("/api/admin/products/bulk", {
       data: { action: "archive", productIds: bulkIds },
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect(archiveRes.status()).toBe(200);
 
     for (const id of bulkIds) {
       const res = await page.request.get(`/api/admin/products/${id}`, {
-        headers: { Origin: "http://localhost:3458" },
+        headers: { Origin: ORIGIN },
       });
       expect(res.status()).toBe(200);
       const p = await res.json();
@@ -204,13 +205,13 @@ test.describe("Database Consistency", () => {
 
     const activateRes = await page.request.post("/api/admin/products/bulk", {
       data: { action: "activate", productIds: bulkIds },
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect(activateRes.status()).toBe(200);
 
     for (const id of bulkIds) {
       const res = await page.request.get(`/api/admin/products/${id}`, {
-        headers: { Origin: "http://localhost:3458" },
+        headers: { Origin: ORIGIN },
       });
       expect(res.status()).toBe(200);
       const p = await res.json();
@@ -220,13 +221,13 @@ test.describe("Database Consistency", () => {
 
     const deleteRes = await page.request.post("/api/admin/products/bulk", {
       data: { action: "delete", productIds: bulkIds },
-      headers: { Origin: "http://localhost:3458" },
+      headers: { Origin: ORIGIN },
     });
     expect(deleteRes.status()).toBe(200);
 
     for (const id of bulkIds) {
       const res = await page.request.get(`/api/admin/products/${id}`, {
-        headers: { Origin: "http://localhost:3458" },
+        headers: { Origin: ORIGIN },
       });
       const exists = res.status() !== 404;
       console.log(`  Product ${id.slice(0, 8)}... exists: ${exists}`);

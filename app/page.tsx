@@ -13,6 +13,12 @@ import { getLandingFeaturedProducts, getTestimonials, getLandingCollections, get
 
 export const dynamic = "force-dynamic";
 
+const demoTestimonials = new Map([
+  ["t1", "MONADATY's Golden Citrus is absolutely refreshing. The quality is unmatched!"],
+  ["t2", "Finally, a Moroccan soda brand that competes with international premium labels. Bravo!"],
+  ["t3", "The Rose Lychee is my go-to gift for friends. Everyone loves it!"],
+]);
+
 export default async function HomePage() {
   const [content, testimonialRows, landingProducts, landingCollections, collectionShowcase, categories, products] =
     await Promise.all([
@@ -31,7 +37,7 @@ export default async function HomePage() {
   const ogImage = content.seo?.ogImage;
 
   const testimonials = testimonialRows
-    .filter((t) => t.visible)
+    .filter((t) => t.visible && demoTestimonials.get(t.id) !== t.content)
     .map((t) => ({ id: t.id, name: t.name, role: t.role, content: t.content }));
 
   // Landing products come directly from the CMS selection — no automatic fallback.

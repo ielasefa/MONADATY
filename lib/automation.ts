@@ -1,22 +1,7 @@
 import { prisma } from "./prisma";
 
 const DEFAULT_JOBS = [
-  { name: "daily-backup", description: "Daily database backup", type: "daily", cronExpression: "0 2 * * *" },
-  { name: "weekly-backup", description: "Weekly database backup", type: "weekly", cronExpression: "0 3 * * 0" },
-  { name: "monthly-backup", description: "Monthly database backup", type: "monthly", cronExpression: "0 4 1 * *" },
-  { name: "inventory-cleanup", description: "Clean up stale inventory reservations", type: "daily", cronExpression: "0 6 * * *" },
-  { name: "low-stock-alert", description: "Send low stock email notifications", type: "hourly", cronExpression: "0 * * * *" },
-  { name: "order-reminder", description: "Send order status reminders", type: "daily", cronExpression: "0 8 * * *" },
-  { name: "abandoned-cart", description: "Send abandoned cart reminders", type: "hourly", cronExpression: "0 * * * *" },
-  { name: "invoice-reminder", description: "Send invoice payment reminders", type: "daily", cronExpression: "0 9 * * *" },
-  { name: "analytics-refresh", description: "Refresh analytics data", type: "hourly", cronExpression: "0 * * * *" },
-  { name: "notification-cleanup", description: "Clean up old notifications", type: "weekly", cronExpression: "0 6 * * 0" },
-  { name: "db-optimization", description: "Optimize database tables", type: "weekly", cronExpression: "0 5 * * 0" },
-  { name: "report-email", description: "Send scheduled report emails", type: "daily", cronExpression: "0 7 * * *" },
-  { name: "scheduled-discount", description: "Activate/deactivate scheduled discounts", type: "hourly", cronExpression: "0 * * * *" },
-  { name: "auto-archive", description: "Auto-archive old orders and data", type: "monthly", cronExpression: "0 4 1 * *" },
-  { name: "review-reminder", description: "Send product review reminders", type: "daily", cronExpression: "0 10 * * *" },
-  { name: "customer-birthday", description: "Send birthday emails to customers", type: "daily", cronExpression: "0 8 * * *" },
+  { name: "low-stock-alert", description: "Check low stock notifications", type: "hourly", cronExpression: "0 * * * *" },
 ];
 
 export async function initializeDefaultJobs() {
@@ -30,7 +15,10 @@ export async function initializeDefaultJobs() {
 }
 
 export async function getJobs() {
-  return prisma.scheduledJob.findMany({ orderBy: { name: "asc" } });
+  return prisma.scheduledJob.findMany({
+    where: { name: { in: DEFAULT_JOBS.map(job => job.name) } },
+    orderBy: { name: "asc" },
+  });
 }
 
 export async function getJob(id: string) {
@@ -99,7 +87,7 @@ async function executeJob(jobName: string): Promise<string> {
       await ensureLowStockNotifications();
       return "Low stock notifications checked";
     default:
-      return `Job ${jobName} executed (simulated)`;
+      throw new Error("This job has no configured runner.");
   }
 }
 
@@ -113,6 +101,7 @@ export async function getJobLogs(jobId: string, limit = 50) {
 
 export async function getAllJobLogs(limit = 100) {
   return prisma.jobLog.findMany({
+    where: { NOT: { output: { endsWith: "(simulated)" } } },
     orderBy: { createdAt: "desc" },
     take: limit,
   }) as unknown as (Awaited<ReturnType<typeof prisma.jobLog.findMany>>[0] & { job?: unknown })[];

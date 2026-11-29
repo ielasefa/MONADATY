@@ -2,7 +2,7 @@
 
 import "dotenv/config";
 import { execFileSync } from "child_process";
-import { createReadStream, createWriteStream, existsSync, realpathSync, statSync, unlinkSync } from "fs";
+import { createReadStream, createWriteStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "fs";
 import { createGunzip } from "zlib";
 import { pipeline } from "stream/promises";
 import path from "path";
@@ -63,10 +63,10 @@ async function restore() {
   if (!db.local) {
     db.cleanup();
     console.error("ERROR: This restore script is restricted to loopback databases.");
-    console.error("Use the approved Supabase recovery procedure for production restores.");
     process.exit(1);
   }
-  const tmpFile = path.join(os.tmpdir(), `monadaty-restore-${Date.now()}.dump`);
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "monadaty-restore-"));
+  const tmpFile = path.join(tempDir, "archive.dump");
 
   console.log(`Restoring database "${db.database}" from ${path.basename(filePath)}...`);
 
@@ -74,19 +74,14 @@ async function restore() {
     console.log("  Decompressing backup...");
     const gunzip = createGunzip();
     const input = createReadStream(filePath);
-    const output = createWriteStream(tmpFile, { mode: 0o600 });
+    const output = createWriteStream(tmpFile, { mode: 0o600, flags: "wx" });
     await pipeline(input, gunzip, output);
     console.log(`  Decompressed to ${tmpFile}`);
 
-    console.log("  Dropping and recreating database...");
-    execFileSync(
-      "dropdb",
-      [`--host=${db.host}`, `--port=${db.port}`, `--username=${db.user}`, "--if-exists", db.database],
-      { env: db.env, stdio: "pipe" },
-    );
+    console.log("  Creating a new restore database. Choose an unused database name.");
     execFileSync(
       "createdb",
-      [`--host=${db.host}`, `--port=${db.port}`, `--username=${db.user}`, db.database],
+      [`--host=${db.host}`, `--port=${db.port}`, `--username=${db.user}`, "--", db.database],
       { env: db.env, stdio: "pipe" },
     );
 
@@ -100,6 +95,8 @@ async function restore() {
         `--dbname=${db.database}`,
         "--no-owner",
         "--no-acl",
+        "--single-transaction",
+        "--schema=public",
         tmpFile,
       ],
       { env: db.env, stdio: "pipe", maxBuffer: 500 * 1024 * 1024 },
@@ -112,11 +109,7 @@ async function restore() {
     process.exitCode = 1;
   } finally {
     db.cleanup();
-    try {
-      unlinkSync(tmpFile);
-    } catch {
-      // ignore cleanup errors
-    }
+    rmSync(tempDir, { recursive: true, force: true });
   }
 }
 

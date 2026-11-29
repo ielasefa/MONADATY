@@ -11,7 +11,7 @@ export default async function AdminLoginPage({ searchParams }: {
 }) {
   const params = await searchParams;
   const requested = typeof params.redirect === "string" ? params.redirect : undefined;
-  const admin = await getAuthenticatedAdmin();
+  const admin = await getAuthenticatedAdmin({ allowPasswordChange: true });
   if (admin) redirect(adminLoginDestination(requested, admin.mustChangePassword));
   const settings = await getSiteSettings().catch(() => null);
   return <AdminLoginForm requestedDestination={requested} logoUrl={settings?.logo || ""} />;

@@ -111,6 +111,41 @@ export async function adjustStock(params: { productId: string; variantId?: strin
   });
 }
 
+export async function removeWarehouseStock(params: { productId: string; warehouseId?: string; variantId?: string; reason?: string; adminId: string }) {
+  return prisma.$transaction(async tx => {
+    await lockInventoryProduct(tx, params.productId);
+    const rows = await tx.$queryRaw<{ id: string; warehouseId: string; variantId: string; stock: number; reservedStock: number }[]>`
+      SELECT id, "warehouseId", "variantId", stock, "reservedStock"
+      FROM product_warehouse_stocks
+      WHERE "productId" = ${params.productId}
+        ${params.warehouseId === undefined ? Prisma.empty : Prisma.sql`AND "warehouseId" = ${params.warehouseId}`}
+        ${params.variantId === undefined ? Prisma.empty : Prisma.sql`AND "variantId" = ${params.variantId}`}
+      ORDER BY "warehouseId", "variantId"
+      FOR UPDATE
+    `;
+    if (rows.some(row => row.reservedStock > 0 || row.stock < 0)) {
+      throw new ProductStockError("INVALID_ADJUSTMENT", "Resolve reserved or invalid stock before removing it", 409);
+    }
+
+    const reference = generateRef();
+    for (const row of rows) {
+      if (row.stock > 0) {
+        await warehouseMovement(tx, {
+          productId: params.productId,
+          variantId: row.variantId,
+          warehouseId: row.warehouseId,
+          adminId: params.adminId,
+          reason: params.reason || "Warehouse stock removed",
+          reference,
+          movementType: "ADJUSTMENT",
+          quantity: row.stock,
+        }, -row.stock, true);
+      }
+      await tx.productWarehouseStock.delete({ where: { id: row.id } });
+    }
+  });
+}
+
 // ─── Reservation System ──────────────────────────────────
 
 export async function reserveStock(params: {

@@ -1,9 +1,8 @@
 import { logError } from "@/lib/logger";
 import { NextRequest, NextResponse } from "next/server";
-import type { Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
-import { authGuard, errorResponse, successResponse } from "@/lib/inventory-api";
-import { adjustStock, transferStock } from "@/lib/inventory";
+import { authGuard, hasInventoryPermission, errorResponse, successResponse } from "@/lib/inventory-api";
+import { adjustStock, removeWarehouseStock, transferStock } from "@/lib/inventory";
+import { revalidatePath, revalidateTag } from "next/cache";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +19,7 @@ type BulkItem = {
 
 export async function POST(request: NextRequest) {
   try {
-    const guard = await authGuard(request);
+    const guard = await authGuard(request, "inventory");
     if (guard instanceof NextResponse) return guard;
     const { admin } = guard;
 
@@ -29,6 +28,10 @@ export async function POST(request: NextRequest) {
 
     if (!action || !Array.isArray(items) || items.length === 0) {
       return errorResponse("action and items array are required");
+    }
+
+    if ((action === "transfer" || action === "delete") && !await hasInventoryPermission(admin, "warehouse")) {
+      return errorResponse("Forbidden", 403);
     }
 
     const results: { index: number; success: boolean; error?: string }[] = [];
@@ -81,11 +84,7 @@ export async function POST(request: NextRequest) {
           if (!item.productId) {
             throw new Error("productId is required");
           }
-          const where: Prisma.ProductWarehouseStockWhereInput = { productId: item.productId };
-          if (item.warehouseId) where.warehouseId = item.warehouseId;
-          if (item.variantId) where.variantId = item.variantId;
-
-          await prisma.productWarehouseStock.deleteMany({ where });
+          await removeWarehouseStock({ ...item, adminId: admin.id });
           results.push({ index: i, success: true });
         } catch (err) {
           results.push({ index: i, success: false, error: err instanceof Error ? err.message : "Unknown error" });
@@ -97,6 +96,16 @@ export async function POST(request: NextRequest) {
 
     const successCount = results.filter((r) => r.success).length;
     const failCount = results.filter((r) => !r.success).length;
+    if (successCount > 0 && action !== "transfer") {
+      try {
+        revalidatePath("/");
+        revalidatePath("/shop");
+        revalidatePath("/product/[id]", "page");
+        revalidateTag("landing");
+      } catch (err) {
+        logError(err, "Inventory stock cache refresh failed:");
+      }
+    }
 
     return successResponse({
       success: failCount === 0,

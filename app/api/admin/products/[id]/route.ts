@@ -5,6 +5,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { allocateStockChange } from "@/lib/stock-allocation";
 import { randomUUID } from "node:crypto";
 import { requireAdmin } from "@/lib/auth-guard";
+import { hasInventoryPermission } from "@/lib/inventory-api";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { requireOrigin } from "@/lib/csrf";
 import { logError } from "@/lib/logger";
@@ -105,6 +106,7 @@ export async function PUT(
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) return NextResponse.json({ error: "Invalid product data" }, { status: 400 });
+    const canChangeStock = body.stock === undefined || await hasInventoryPermission(admin, "inventory");
     const afterCommit: Array<() => Promise<unknown>> = [];
     const response = await prisma.$transaction(async tx => {
     const logHistory = (data: Parameters<typeof writeHistory>[0]) => writeHistory(data, tx);
@@ -177,6 +179,9 @@ export async function PUT(
     if (stock !== undefined && (!Number.isInteger(stock) || stock < 0 || stock > 2147483647)) return NextResponse.json({ error: "Invalid stock quantity", code: "INVALID_STOCK" }, { status: 400 });
     if (expectedStock !== undefined && (!Number.isInteger(expectedStock) || expectedStock < 0)) return NextResponse.json({ error: "Invalid stock baseline", code: "INVALID_STOCK" }, { status: 400 });
     const stockChanged = stock !== undefined && stock !== expectedStock && stock !== existing.stock;
+    if (stockChanged && !canChangeStock) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     if (stockChanged && expectedStock !== existing.stock) return NextResponse.json({ error: "Stock changed since this form was opened. Reload the product before adjusting stock.", code: "STOCK_CONFLICT", currentStock: existing.stock }, { status: 409 });
     const finalStock = stockChanged ? stock : existing.stock;
     const finalLowStock = typeof lowStockThreshold === "number" ? Math.max(1, Math.floor(lowStockThreshold)) : 5;

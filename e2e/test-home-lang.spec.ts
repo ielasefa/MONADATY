@@ -7,7 +7,7 @@ async function login(page: Page) {
   await page.context().clearCookies();
   const loginRes = await page.request.post("/api/admin/login", {
     data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-    headers: { Origin: "http://localhost:3458" },
+    headers: { Origin: new URL(process.env.PLAYWRIGHT_BASE_URL || "http://localhost:3458").origin },
   });
   expect(loginRes.status()).toBe(200);
   await page.context().addCookies([{
@@ -39,7 +39,7 @@ test("Home page loads without useCart error", async ({ page }) => {
   expect(hydrationErrors.length).toBe(0);
 });
 
-test("Language switch FR -> EN -> AR -> FR works on home page", async ({ page }) => {
+test("Language switch AR -> EN -> AR -> FR works on home page", async ({ page }) => {
   const errors: string[] = [];
   page.on("console", msg => {
     if (msg.type() === "error") errors.push(msg.text());
@@ -49,20 +49,22 @@ test("Language switch FR -> EN -> AR -> FR works on home page", async ({ page })
   await page.goto("/", { waitUntil: "networkidle" });
   await page.waitForTimeout(1000);
 
+  await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+
   // Switch to EN
-  await page.click('[aria-label="Select language"]');
+  await page.click('.market-language > button');
   await page.click('button:has-text("English")');
-  await page.waitForTimeout(1500);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
 
   // Switch to AR
-  await page.click('[aria-label="Select language"]');
+  await page.click('.market-language > button');
   await page.click('button:has-text("العربية")');
-  await page.waitForTimeout(1500);
+  await expect(page.locator("html")).toHaveAttribute("lang", "ar");
 
-  // Switch back to FR
-  await page.click('[aria-label="Select language"]');
+  // Switch to FR
+  await page.click('.market-language > button');
   await page.click('button:has-text("Français")');
-  await page.waitForTimeout(1500);
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
 
   const useCartErrors = errors.filter(e => e.includes("useCart must be used within CartProvider"));
   expect(useCartErrors.length).toBe(0);
@@ -83,7 +85,7 @@ test("Admin -> Logo click -> Home works without CartProvider error", async ({ pa
   await page.waitForTimeout(1000);
 
   // Click logo to go home
-  await page.click('a[href="/"]:has-text("MONADATY")');
+  await page.click('.admin-topbar-logo');
   await page.waitForURL("/");
   await page.waitForTimeout(1500);
 
@@ -104,21 +106,15 @@ test("Cart persists across language changes", async ({ page }) => {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.waitForTimeout(1000);
 
-  // Add item to cart
-  const addButtons = page.locator('button:has-text("Add to cart"), button:has-text("Ajouter au panier")');
-  if (await addButtons.count() > 0) {
-    await addButtons.first().click();
-    await page.waitForTimeout(500);
-  }
+  await page.goto("/shop");
+  await page.locator(".market-product-actions button.btn-primary:not([disabled])").first().click();
+  const cartButton = page.locator("#cart-button");
+  await expect(cartButton).toHaveAccessibleName(/\(1\)/);
 
-  // Switch language
-  await page.click('[aria-label="Select language"]');
-  await page.click('button:has-text("English")');
-  await page.waitForTimeout(1500);
-
-  // Verify cart still has items
-  const cartButton = page.locator('#cart-button');
-  await expect(cartButton).toBeVisible();
+  await page.click(".market-language > button");
+  await page.getByRole("button", { name: "English", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(cartButton).toHaveAccessibleName(/\(1\)/);
 
   const useCartErrors = errors.filter(e => e.includes("useCart must be used within CartProvider"));
   expect(useCartErrors.length).toBe(0);

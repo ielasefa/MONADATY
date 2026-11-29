@@ -189,21 +189,6 @@ async function main() {
   }
   console.log(`  ✓ ${posts.length} blog posts`);
 
-  // ── Testimonials ──
-  const testimonials = [
-    { id: "t1", name: "Sofia A.", role: "Casablanca", content: "MONADATY's Golden Citrus is absolutely refreshing. The quality is unmatched!", avatar: "", visible: true, order: 1 },
-    { id: "t2", name: "Youssef M.", role: "Rabat", content: "Finally, a Moroccan soda brand that competes with international premium labels. Bravo!", avatar: "", visible: true, order: 2 },
-    { id: "t3", name: "Laila K.", role: "Marrakech", content: "The Rose Lychee is my go-to gift for friends. Everyone loves it!", avatar: "", visible: true, order: 3 },
-  ];
-  for (const t of testimonials) {
-    await prisma.testimonial.upsert({
-      where: { id: t.id },
-      update: { name: t.name, role: t.role, content: t.content, avatar: t.avatar, visible: t.visible, order: t.order },
-      create: { id: t.id, name: t.name, role: t.role, content: t.content, avatar: t.avatar, visible: t.visible, order: t.order },
-    });
-  }
-  console.log(`  ✓ ${testimonials.length} testimonials`);
-
   // ── FAQ ──
   const faqs = [
     { id: "f1", question: "Where is MONADATY made?", answer: "MONADATY is proudly crafted in Casablanca, Morocco using the finest ingredients sourced globally.", order: 1 },

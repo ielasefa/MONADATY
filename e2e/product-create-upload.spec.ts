@@ -17,6 +17,7 @@ async function loginViaApi(page: Page) {
 
 test("verified upload uses its final URL immediately and survives navigation", async ({ page }) => {
   test.slow();
+  await page.context().addCookies([{ name: "monadaty_lang", value: "en", url: ORIGIN }]);
   await loginViaApi(page);
 
   const productName = `E2E-Runtime-${Date.now()}`;

@@ -1,12 +1,14 @@
 #!/usr/bin/env -S tsx
 
 import "dotenv/config";
+import { randomBytes } from "node:crypto";
 import { spawn } from "child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "fs";
 import { createGzip } from "zlib";
 import { pipeline } from "stream/promises";
 import path from "path";
 import { postgresCliConfig } from "./postgres-cli-config";
+import { verifyProductionDbTarget } from "./production-db-target";
 
 const BACKUP_DIR = process.env.BACKUP_DIR || path.join(process.cwd(), "backups");
 const DB_URL = process.env.DATABASE_URL;
@@ -21,13 +23,18 @@ async function backup() {
     process.exit(1);
   }
 
+  const sourceUrl = process.env.BACKUP_SOURCE_DATABASE_URL;
+  if (sourceUrl) {
+    verifyProductionDbTarget(sourceUrl, DB_URL, process.env.INITIALIZE_PRODUCTION_RUNTIME === "true");
+  }
+
   if (!existsSync(BACKUP_DIR)) {
-    mkdirSync(BACKUP_DIR, { recursive: true });
+    mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
   }
 
   const db = postgresCliConfig(DB_URL);
   const timestamp = getTimestamp();
-  const filename = `monadaty-backup-${timestamp}.sql.gz`;
+  const filename = `monadaty-backup-${timestamp}-${randomBytes(6).toString("hex")}.sql.gz`;
   const filepath = path.join(BACKUP_DIR, filename);
 
   console.log(`Backing up database "${db.database}" on ${db.host}:${db.port}...`);
@@ -42,6 +49,7 @@ async function backup() {
         "--format=custom",
         "--no-owner",
         "--no-acl",
+        ...(sourceUrl ? ["--schema=public"] : []),
         db.database,
       ],
       { env: db.env, stdio: ["ignore", "pipe", "pipe"] },
@@ -53,7 +61,7 @@ async function backup() {
     });
 
     const gzip = createGzip({ level: 9 });
-    const output = createWriteStream(filepath);
+    const output = createWriteStream(filepath, { mode: 0o600 });
     const exit = new Promise<void>((resolve, reject) => {
       dump.once("error", reject);
       dump.once("close", (code) => {

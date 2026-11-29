@@ -1,7 +1,18 @@
 /* eslint-disable jsx-a11y/alt-text */
 import React from "react";
-import { Document, Page, Text, View, StyleSheet, Image } from "@react-pdf/renderer";
+import path from "node:path";
+import { Document, Font, Page, Text, View, StyleSheet, Image } from "@react-pdf/renderer";
 import type { StoredOrder } from "@/types";
+import type { Language } from "@/lib/translation-utils";
+
+Font.register({
+  family: "DejaVu Sans",
+  fonts: [
+    { src: path.join(process.cwd(), "app/fonts/dejavu-sans-pdf-regular.ttf"), fontWeight: 400 },
+    { src: path.join(process.cwd(), "app/fonts/dejavu-sans-pdf-bold.ttf"), fontWeight: 700 },
+  ],
+});
+const pdfFonts = { fontFamily: ["DejaVu Sans", "Helvetica"] };
 
 const colors = {
   bg: "#050505",
@@ -317,6 +328,7 @@ type Props = {
   creditNoteNumber?: string;
   format?: "receipt" | "a4";
   translations?: Partial<InvoiceTranslations>;
+  lang?: Language;
   logoUrl?: string;
 };
 
@@ -343,14 +355,14 @@ const DEFAULT_TRANSLATIONS: InvoiceTranslations = {
   grand_total: "Grand Total",
   credit_amount: "Credit Amount",
   terms_and_conditions: "Terms & Conditions",
-  terms_body: "Thank you for your business. Payment is due within 15 days. Please keep this document for your records.",
+  terms_body: "Please keep this document for your records.",
   morocco: "Morocco",
   luxury_soda: "Luxury Soda",
-  company_name: "Luxury Soda",
+  company_name: "ELASRI BUSINESS",
   monadaty: "MONADATY",
 };
 
-export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, isCreditNote, creditNoteNumber, format = "receipt", translations: tOverrides, logoUrl }: Props) {
+export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, isCreditNote, creditNoteNumber, format = "receipt", translations: tOverrides, lang = "en", logoUrl }: Props) {
   const tStrings = { ...DEFAULT_TRANSLATIONS, ...tOverrides };
   const t = (key: keyof InvoiceTranslations, replacements?: Record<string, string>) => {
     let val = tStrings[key] || key;
@@ -372,11 +384,19 @@ export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, 
   const docTitle = isCreditNote ? t("credit_note").toUpperCase() : t("invoice_label").toUpperCase();
   const docNumber = isCreditNote ? creditNoteNumber || invoiceNumber : invoiceNumber;
   const statusColor = order.paymentStatus === "paid" ? "#0F8B6F" : "#C1121F";
+  const paymentMethod = order.paymentMethod === "cash_on_delivery"
+    ? { en: "Cash on delivery", fr: "Paiement à la livraison", ar: "الدفع عند الاستلام" }[lang]
+    : order.paymentMethod.replace(/_/g, " ");
+  const paymentStatus = {
+    en: { paid: "Paid", pending: "Pending", refunded: "Refunded" },
+    fr: { paid: "Payée", pending: "En attente", refunded: "Remboursée" },
+    ar: { paid: "مدفوع", pending: "قيد الانتظار", refunded: "مسترد" },
+  }[lang][order.paymentStatus];
 
-  const receiptHeight = Math.max(440, 400 + order.items.length * 40 + Math.ceil((order.address.length + order.customerName.length) / 45) * 12 + (qrDataUrl ? 88 : 0));
+  const receiptHeight = Math.max(440, 475 + order.items.length * 45 + Math.ceil((order.address.length + order.customerName.length) / 45) * 12 + (qrDataUrl ? 88 : 0));
   if (format === "receipt") return (
     <Document>
-      <Page size={[226.77, receiptHeight]} style={receiptStyles.page}>
+      <Page size={[226.77, receiptHeight]} style={[receiptStyles.page, pdfFonts]}>
         <Text style={receiptStyles.brand}>{t("monadaty")}</Text>
         <Text style={receiptStyles.company}>{t("company_name")}</Text>
         <Text style={receiptStyles.title}>{docTitle}</Text>
@@ -385,8 +405,8 @@ export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, 
         <View style={receiptStyles.divider} />
         <Text style={receiptStyles.line}>{t("order_number")}: {order.orderNumber}</Text>
         <Text style={receiptStyles.line}>{t("issue_date")}: {invoiceDate}</Text>
-        <Text style={receiptStyles.line}>{t("payment_method")}: {order.paymentMethod.replace(/_/g, " ")}</Text>
-        <Text style={[receiptStyles.line, { color: statusColor }]}>{order.paymentStatus.toUpperCase()}</Text>
+        <Text style={receiptStyles.line}>{t("payment_method")}: {paymentMethod}</Text>
+        <Text style={[receiptStyles.line, { color: statusColor }]}>{paymentStatus}</Text>
 
         <View style={receiptStyles.divider} />
         <Text style={receiptStyles.itemName}>{t("bill_to")}</Text>
@@ -424,7 +444,7 @@ export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, 
   );
 
   const MyPage = ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) => (
-    <Page size="A4" style={styles.page} {...props}>
+    <Page size="A4" style={[styles.page, pdfFonts]} {...props}>
       {children}
               <Text style={styles.pageNumber} render={({ pageNumber, totalPages }: { pageNumber: number; totalPages: number }) => `${pageNumber} / ${totalPages}`} fixed />
     </Page>
@@ -498,10 +518,10 @@ export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, 
               </View>
               <View style={[styles.metaBlock, { alignItems: "flex-end" }]}>
                 <Text style={styles.metaLabel}>{t("payment_method")}</Text>
-                <Text style={styles.metaValue}>{order.paymentMethod.replace(/_/g, " ")}</Text>
+                <Text style={styles.metaValue}>{paymentMethod}</Text>
                 <View style={styles.statusBlock}>
                   <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-                  <Text style={[styles.statusText, { color: statusColor }]}>{order.paymentStatus}</Text>
+                  <Text style={[styles.statusText, { color: statusColor }]}>{paymentStatus}</Text>
                 </View>
               </View>
             </View>
@@ -585,7 +605,7 @@ export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, 
                 {t("terms_body", { docType: isCreditNote ? t("credit_note") : t("invoice_label") })}
               </Text>
               <Text style={[styles.termsText, { marginTop: 4 }]}>
-                MONADATY — {order.city || t("morocco")} | support@monadaty.ma | monadaty.ma
+                MONADATY — {order.city || t("morocco")} | hello@monadaty.com | monadaty.com
               </Text>
             </View>
           </>
@@ -595,7 +615,7 @@ export function InvoiceDocument({ order, invoiceNumber, invoiceDate, qrDataUrl, 
           <View style={styles.footer}>
             <View style={styles.footerDivider} />
             <View style={styles.footerContent}>
-              <Text style={styles.footerText}>MONADATY — {t("luxury_soda")}</Text>
+              <Text style={styles.footerText}>MONADATY — {t("company_name")}</Text>
               <View style={styles.footerRight}>
                 <Text style={styles.footerText}>support@monadaty.ma</Text>
                 <Text style={styles.footerText}>monadaty.ma</Text>

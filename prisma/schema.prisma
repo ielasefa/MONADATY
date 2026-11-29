@@ -276,6 +276,7 @@ model OrderItem {
   quantity   Int
   unitPrice  String
   totalPrice String
+  unitCost   String?
 
   @@index([orderId])
   @@index([productId])
@@ -853,6 +854,15 @@ model BlockedIp {
   @@unique([ip])
   @@index([ip])
   @@map("blocked_ips")
+}
+
+model RateLimitWindow {
+  key       String   @id
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("rate_limit_windows")
 }
 
 model RateLimitLog {

@@ -11,7 +11,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const guard = await authGuard(request);
+    const guard = await authGuard(request, ["purchasing", "inventory"]);
     if (guard instanceof NextResponse) return guard;
     const { admin } = guard;
 

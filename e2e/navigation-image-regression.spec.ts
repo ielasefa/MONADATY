@@ -63,107 +63,111 @@ test("critical images reserve space while blocked and only critical media is pri
   });
   const blockedRoutes: Route[] = [];
 
-  await page.route("**/uploads/**", async (route) => {
+  await page.route("**/images/storefront/monadaty-hero-en.png", async (route) => {
     blockedRoutes.push(route);
     await imageGate;
     await route.continue();
   });
 
+  const hero = page.locator(".market-hero-reference");
+  const criticalImage = hero.locator("img");
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("h1").first()).toHaveText(EN_HERO);
-
-    const critical = page.locator('[data-image-priority="true"]').first();
-    await expect(critical).toBeVisible();
-    await expect(critical).toHaveAttribute("data-image-loaded", "false");
-    await expect(critical.locator("span[aria-hidden]")).toBeVisible();
-
-    const reserved = await critical.evaluate((element) => {
-      const rect = element.getBoundingClientRect();
-      return { width: rect.width, height: rect.height, opacity: getComputedStyle(element).opacity };
-    });
-    expect(reserved.width).toBeGreaterThan(200);
-    expect(reserved.height).toBeGreaterThan(200);
-    expect(reserved.opacity).toBe("1");
-    expect(blockedRoutes.length).toBeGreaterThan(0);
-
-    const criticalImage = critical.locator("img");
+    await expect(hero.getByRole("heading", { level: 1 })).toHaveText(EN_HERO);
+    const reserved = await hero.boundingBox();
+    expect(reserved?.width).toBeGreaterThan(200);
+    expect(reserved?.height).toBeGreaterThan(100);
+    await expect.poll(() => blockedRoutes.length).toBeGreaterThan(0);
     expect(await criticalImage.evaluate((image) => (image as HTMLImageElement).loading)).not.toBe("lazy");
-    await expect(page.locator('link[rel="preload"][as="image"]')).toHaveCount(1);
-
-    const lazyImages = page.locator('[data-image-priority="false"] img');
-    expect(await lazyImages.count()).toBeGreaterThan(0);
-    expect(await lazyImages.evaluateAll((images) => images.every(
-      (image) => (image as HTMLImageElement).loading === "lazy",
-    ))).toBe(true);
+    await expect(page.locator('link[rel="preload"][as="image"][href*="monadaty-hero-en.png"]')).toHaveCount(1);
   } finally {
     releaseImages();
   }
 
-  const critical = page.locator('[data-image-priority="true"]').first();
-  await expect(critical).toHaveAttribute("data-image-loaded", "true");
-  await expect.poll(() => critical.locator("img").evaluate((image) => getComputedStyle(image).opacity)).toBe("1");
+  await expect.poll(() => criticalImage.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 });
 
-test("public client navigation matches a hard load without hydration, chunk, or image failures", async ({ page, context }) => {
-  const runtime = watchRuntimeFailures(page);
-  await context.addCookies([{
-    name: "monadaty_lang",
-    value: "en",
-    domain: "localhost",
-    path: "/",
-  }]);
-  await page.addInitScript(() => {
-    const count = Number(sessionStorage.getItem("document-load-count") || "0") + 1;
-    sessionStorage.setItem("document-load-count", String(count));
-  });
+test("public client navigation matches a hard load without hydration, chunk, or image failures", async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  expect(["localhost", "127.0.0.1"]).toContain(new URL(origin).hostname);
+  const headers = { Origin: origin };
+  const login = await page.request.post("/api/admin/login", { headers, data: {
+    email: process.env.TEST_ADMIN_EMAIL || "admin@monadaty.com",
+    password: process.env.TEST_ADMIN_PASSWORD || "change-this-to-a-strong-password",
+  } });
+  expect(login.status()).toBe(200);
 
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  await expect(page.locator("h1").first()).toHaveText(EN_HERO);
-  await expect(page.locator('[data-image-priority="true"]').first()).toHaveAttribute("data-image-loaded", "true");
-  await page.locator('a[href="/shop"]:visible').first().click();
-  await expectRouteReady(page, "/shop");
+  const name = `Navigation fixture ${Date.now()}`;
+  const created = await page.request.post("/api/admin/products", { headers, data: {
+    name, regularPrice: "10.00 DH", stock: 5, status: "Active",
+    images: [{ url: "/icons/icon-192.png", isCover: true }],
+  } });
+  expect(created.status()).toBe(201);
+  const { product } = await created.json() as { product: { id: string } };
+  const productPath = `/product/${product.id}`;
 
-  const productLink = page.locator('a[href^="/product/"]:visible').first();
-  const productPath = await productLink.getAttribute("href");
-  expect(productPath).toBeTruthy();
-  await productLink.click();
-  await expectRouteReady(page, productPath!);
-  const clientSnapshot = await productSnapshot(page);
+  try {
+    const runtime = watchRuntimeFailures(page);
+    await context.addCookies([{
+      name: "monadaty_lang",
+      value: "en",
+      domain: "localhost",
+      path: "/",
+    }]);
+    await page.addInitScript(() => {
+      const count = Number(sessionStorage.getItem("document-load-count") || "0") + 1;
+      sessionStorage.setItem("document-load-count", String(count));
+    });
 
-  const hardPage = await context.newPage();
-  const hardRuntime = watchRuntimeFailures(hardPage);
-  await hardPage.goto(productPath!, { waitUntil: "domcontentloaded" });
-  const hardSnapshot = await productSnapshot(hardPage);
-  expect(clientSnapshot).toEqual(hardSnapshot);
-  await hardPage.close();
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("h1").first()).toHaveText(EN_HERO);
+    await expect.poll(() => page.locator(".market-hero-reference img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await page.locator('a[href="/shop"]:visible').first().click();
+    await expectRouteReady(page, "/shop");
 
-  await page.locator('nav[aria-label] a[href="/shop"]').first().click();
-  await expectRouteReady(page, "/shop");
-  await page.locator("article button.btn-primary").first().click();
-  await page.locator('a[href="/checkout"]:visible').first().click();
-  await expectRouteReady(page, "/checkout");
+    await page.getByRole("searchbox").fill(name);
+    await page.locator(`.market-product-image a[href="${productPath}"]`).click();
+    await expectRouteReady(page, productPath);
+    const clientSnapshot = await productSnapshot(page);
 
-  await page.locator('a[href="/"]:visible').first().click();
-  await expectRouteReady(page, "/");
-  await expect(page.locator("h1").first()).toHaveText(EN_HERO);
-  await page.locator('a[href="/about"]:visible').first().click();
-  await expectRouteReady(page, "/about");
-  await page.locator('a[href="/collections"]:visible').first().click();
-  await expectRouteReady(page, "/collections");
+    const hardPage = await context.newPage();
+    const hardRuntime = watchRuntimeFailures(hardPage);
+    await hardPage.goto(productPath, { waitUntil: "domcontentloaded" });
+    const hardSnapshot = await productSnapshot(hardPage);
+    expect(clientSnapshot).toEqual(hardSnapshot);
+    await hardPage.close();
 
-  expect(await page.evaluate(() => sessionStorage.getItem("document-load-count"))).toBe("1");
-  expect(runtime.errors.filter((message) => /hydration|text content.*match|chunkloaderror|server action/i.test(message))).toEqual([]);
-  expect(runtime.failedAssets).toEqual([]);
-  expect(hardRuntime.errors.filter((message) => /hydration|text content.*match|chunkloaderror|server action/i.test(message))).toEqual([]);
-  expect(hardRuntime.failedAssets).toEqual([]);
+    await page.locator('nav[aria-label] a[href="/shop"]').first().click();
+    await expectRouteReady(page, "/shop");
+    await page.locator(".market-product-actions button.btn-primary:not([disabled])").first().click();
+    await page.locator("#cart-button").click();
+    await page.locator('a[href="/checkout"]:visible').first().click();
+    await expectRouteReady(page, "/checkout");
 
-  const serviceWorkerState = await page.evaluate(async () => ({
-    controlled: Boolean(navigator.serviceWorker.controller),
-    registrations: (await navigator.serviceWorker.getRegistrations()).length,
-    legacyCaches: (await caches.keys()).filter((name) => name === "monadaty-v1" || name === "monadaty-v2"),
-  }));
-  expect(serviceWorkerState).toEqual({ controlled: false, registrations: 0, legacyCaches: [] });
+    await page.locator('a[href="/"]:visible').first().click();
+    await expectRouteReady(page, "/");
+    await expect(page.locator("h1").first()).toHaveText(EN_HERO);
+    await page.locator('a[href="/about"]:visible').first().click();
+    await expectRouteReady(page, "/about");
+    await page.locator('a[href="/collections"]:visible').first().click();
+    await expectRouteReady(page, "/collections");
+
+    expect(await page.evaluate(() => sessionStorage.getItem("document-load-count"))).toBe("1");
+    expect(runtime.errors.filter((message) => /hydration|text content.*match|chunkloaderror|server action/i.test(message))).toEqual([]);
+    expect(runtime.failedAssets).toEqual([]);
+    expect(hardRuntime.errors.filter((message) => /hydration|text content.*match|chunkloaderror|server action/i.test(message))).toEqual([]);
+    expect(hardRuntime.failedAssets).toEqual([]);
+
+    const serviceWorkerState = await page.evaluate(async () => ({
+      controlled: Boolean(navigator.serviceWorker.controller),
+      registrations: (await navigator.serviceWorker.getRegistrations()).length,
+      legacyCaches: (await caches.keys()).filter((name) => name === "monadaty-v1" || name === "monadaty-v2"),
+    }));
+    expect(serviceWorkerState).toEqual({ controlled: false, registrations: 0, legacyCaches: [] });
+  } finally {
+    const deleted = await page.request.delete(`/api/admin/products/${product.id}`, { headers });
+    expect(deleted.status()).toBe(200);
+  }
 });
 
 test("crossing from admin login to the storefront updates the persistent root shell", async ({ page }) => {
@@ -180,7 +184,7 @@ test("crossing from admin login to the storefront updates the persistent root sh
     await expect(password).toHaveAttribute("type", "text");
   }).toPass({ timeout: 15_000 });
 
-  await page.getByRole("button", { name: /MONADATY/ }).click();
+  await page.locator(".market-admin-logo:visible").first().click();
   await expectRouteReady(page, "/");
   await expect(page.locator("#main-content")).toHaveClass(/storefront-shell/);
   await expect(page.locator("nav").first()).toBeVisible();

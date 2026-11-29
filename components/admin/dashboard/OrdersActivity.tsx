@@ -208,7 +208,7 @@ export function OrdersActivity({
               </thead>
               <tbody className="divide-y divide-line">
                 {latestCustomers.map((c) => (
-                  <tr key={c.email} className="transition-colors duration-150 hover:bg-surface">
+                  <tr key={c.key} className="transition-colors duration-150 hover:bg-surface">
                     <td className="px-6 py-3.5">
                       <div className="flex items-center gap-3">
                         <span
@@ -218,7 +218,7 @@ export function OrdersActivity({
                         </span>
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-foreground">{c.name}</p>
-                          <p className="truncate text-xs text-muted">{c.email}</p>
+                          <p className="truncate text-xs text-muted">{c.email || c.phone || "—"}</p>
                         </div>
                       </div>
                     </td>

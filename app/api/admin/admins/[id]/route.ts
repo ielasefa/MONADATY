@@ -1,6 +1,7 @@
 import { logError } from "@/lib/logger";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireSuperAdmin } from "@/lib/auth-guard";
 import { requireOrigin } from "@/lib/csrf";
@@ -31,8 +32,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 }
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const guard = await requireSuperAdmin();
-  if (guard) return guard;
+  const actor = await getAuthenticatedAdmin();
+  if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (actor.role !== "SUPER_ADMIN") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const originCheck = requireOrigin(request);
   if (originCheck) return originCheck;
@@ -41,15 +43,18 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 
   try {
     const body = await request.json();
-    const updateData: Record<string, unknown> = {};
+    const updateData: Prisma.AdminUpdateInput = {};
 
     if (body.name !== undefined) updateData.name = body.name;
     if (body.email !== undefined) updateData.email = String(body.email).trim().toLowerCase();
     if (body.role !== undefined) {
-      updateData.role = body.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "ADMIN";
+      if (body.role !== "SUPER_ADMIN" && body.role !== "ADMIN") {
+        return NextResponse.json({ error: "INVALID_ADMIN_ROLE" }, { status: 400 });
+      }
+      updateData.role = body.role;
     }
     if (body.password) {
-      if (body.password.length < 12) {
+      if (typeof body.password !== "string" || body.password.length < 12) {
         return NextResponse.json({ error: "Password must be at least 12 characters" }, { status: 400 });
       }
       updateData.passwordHash = await bcrypt.hash(body.password, 12);
@@ -57,22 +62,34 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       updateData.sessionToken = null;
     }
 
-    const [admin] = await prisma.$transaction([
-      prisma.admin.update({
+    const admin = await prisma.$transaction(async tx => {
+      const current = await tx.admin.findUnique({ where: { id: actor.id }, select: { role: true, mustChangePassword: true } });
+      if (current?.role !== "SUPER_ADMIN" || current.mustChangePassword) throw new AdminDeletionError("FORBIDDEN", 403);
+
+      const target = await tx.admin.findUnique({ where: { id }, select: { role: true } });
+      if (!target) throw new AdminDeletionError("ADMIN_NOT_FOUND", 404);
+      if (target.role === "SUPER_ADMIN" && updateData.role === "ADMIN" &&
+          await tx.admin.count({ where: { role: "SUPER_ADMIN" } }) <= 1) {
+        throw new AdminDeletionError("CANNOT_DELETE_LAST_SUPER_ADMIN", 409);
+      }
+
+      const updated = await tx.admin.update({
         where: { id },
         data: updateData,
         select: { id: true, name: true, email: true, role: true, mustChangePassword: true, createdAt: true },
-      }),
-      ...(body.password ? [prisma.deviceSession.deleteMany({ where: { adminId: id } })] : []),
-    ]);
+      });
+      if (body.password) await tx.deviceSession.deleteMany({ where: { adminId: id } });
+      return updated;
+    }, { isolationLevel: "Serializable" });
 
-    const authed = await getAuthenticatedAdmin();
-    if (authed) {
-      createAuditLog({ adminId: authed.id, action: "update", entity: "Admin", entityId: id });
-    }
+    await createAuditLog({ adminId: actor.id, action: "update", entity: "Admin", entityId: id });
 
     return NextResponse.json({ admin });
   } catch (e) {
+    if (e instanceof AdminDeletionError) return NextResponse.json({ error: e.code }, { status: e.status });
+    if (e && typeof e === "object" && "code" in e && e.code === "P2034") {
+      return NextResponse.json({ error: "ADMIN_UPDATE_CONFLICT" }, { status: 409 });
+    }
     logError(e, "update admin error:");
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

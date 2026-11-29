@@ -13,7 +13,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const guard = await authGuard(request);
+    const guard = await authGuard(request, "purchasing");
     if (guard instanceof NextResponse) return guard;
 
     const { id } = await params;
@@ -43,7 +43,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const guard = await authGuard(request);
+    const guard = await authGuard(request, "purchasing");
     if (guard instanceof NextResponse) return guard;
 
     const { id } = await params;
@@ -80,7 +80,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const guard = await authGuard(request);
+    const guard = await authGuard(request, "purchasing");
     if (guard instanceof NextResponse) return guard;
 
     const { id } = await params;

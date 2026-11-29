@@ -4,17 +4,32 @@ import { createOrder, getOrderByIdempotencyKey } from "@/lib/orders";
 import { sendOrderConfirmationEmail } from "@/lib/email";
 import { prisma } from "@/lib/prisma";
 import { requireOrigin } from "@/lib/csrf";
-import { rateLimit } from "@/lib/rate-limiter";
+import { consumeRateLimit, getTrustedClientIp } from "@/lib/shared-rate-limit";
 import { logError } from "@/lib/logger";
 import { isCheckoutCity, isValidCheckoutEmail } from "@/lib/checkout-validators";
 
 const MOROCCAN_PHONE_REGEX = /^(\+212|0)([5-7]\d{8})$/;
+
+function rateLimited(retryAfter: number) {
+  return NextResponse.json(
+    { error: "Too many requests. Please try again later.", code: "RATE_LIMITED" },
+    { status: 429, headers: { "Retry-After": String(retryAfter) } },
+  );
+}
 
 export async function POST(request: Request) {
   const csrfError = requireOrigin(request);
   if (csrfError) return csrfError;
 
   try {
+    const ip = getTrustedClientIp(request);
+    const globalLimit = await consumeRateLimit("checkout-request", "all", 300);
+    if (!globalLimit.allowed) return rateLimited(globalLimit.retryAfter);
+    if (ip) {
+      const networkLimit = await consumeRateLimit("checkout-network", ip, 40);
+      if (!networkLimit.allowed) return rateLimited(networkLimit.retryAfter);
+    }
+
     const body = (await request.json()) as Record<string, unknown>;
     const {
       customerName,
@@ -55,14 +70,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    if (rateLimit(`order:create:${ip}`, 5, 60_000)) {
-      return NextResponse.json(
-        { error: "Too many requests. Please try again later.", code: "RATE_LIMITED" },
-        { status: 429 },
-      );
-    }
-    if (!customerName || typeof customerName !== "string" || !customerName.trim()) {
+    if (!customerName || typeof customerName !== "string" || !customerName.trim() || customerName.length > 200) {
       return NextResponse.json({ error: "Full name is required", code: "VALIDATION_ERROR" }, { status: 400 });
     }
     if (!isValidCheckoutEmail(customerEmail)) {
@@ -74,6 +82,15 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+    const newOrderLimit = await consumeRateLimit("checkout-create", "all", 90);
+    if (!newOrderLimit.allowed) return rateLimited(newOrderLimit.retryAfter);
+    const normalizedPhone = phone.replace(/\s/g, "").slice(-9);
+    const phoneLimit = await consumeRateLimit("checkout-phone", normalizedPhone, 5);
+    if (!phoneLimit.allowed) return rateLimited(phoneLimit.retryAfter);
+    if (ip) {
+      const networkLimit = await consumeRateLimit("checkout-create-network", ip, 5);
+      if (!networkLimit.allowed) return rateLimited(networkLimit.retryAfter);
+    }
     if (!isCheckoutCity(city)) {
       return NextResponse.json({ error: "Delivery is available in Rabat and Salé only", code: "VALIDATION_ERROR" }, { status: 400 });
     }
@@ -81,7 +98,7 @@ export async function POST(request: Request) {
     if (!dbCity) {
       return NextResponse.json({ error: "Invalid city", code: "VALIDATION_ERROR" }, { status: 400 });
     }
-    if (!address || typeof address !== "string" || !address.trim()) {
+    if (!address || typeof address !== "string" || !address.trim() || address.length > 500) {
       return NextResponse.json({ error: "Delivery address is required", code: "VALIDATION_ERROR" }, { status: 400 });
     }
     if (!items || !Array.isArray(items) || items.length === 0) {

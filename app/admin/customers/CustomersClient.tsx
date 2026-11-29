@@ -124,11 +124,10 @@ export function CustomersClient({ customers: initial }: { customers: CustomerInf
     setLoading(true);
     setOrdersError(false);
     try {
-      const response = await fetch("/api/orders/list");
+      const response = await fetch(`/api/orders/list?customerOrder=${encodeURIComponent(customer.lastOrderNumber)}`, { cache: "no-store" });
       if (!response.ok) throw new Error("Failed to load orders");
       const data = await response.json();
-      const allOrders: StoredOrder[] = data.orders || [];
-      setOrders(allOrders.filter((order) => order.customerEmail.toLowerCase() === customer.email.toLowerCase()));
+      setOrders(data.orders || []);
     } catch {
       setOrders([]);
       setOrdersError(true);
@@ -159,7 +158,7 @@ export function CustomersClient({ customers: initial }: { customers: CustomerInf
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-[0.08em] text-accent">{t("customer_profile", "Customer profile")}</p>
             <h1 className="mt-2 truncate font-display text-3xl text-foreground sm:text-4xl">{selected.name}</h1>
-            <p className="mt-2 truncate text-sm text-secondary">{selected.email}</p>
+            <p className="mt-2 truncate text-sm text-secondary">{selected.email || selected.phone || "—"}</p>
           </div>
           <CustomerBadge repeat={selected.totalOrders > 1} labels={labels} />
         </header>
@@ -188,7 +187,6 @@ export function CustomersClient({ customers: initial }: { customers: CustomerInf
           <div className="flex items-center justify-between border-b border-line px-5 py-4 sm:px-6">
             <div>
               <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-secondary">{t("order_history", "Order history")}</h2>
-              <p className="mt-1 text-xs text-secondary">{t("customer_orders_description", "Orders associated with this email address")}</p>
             </div>
             {!loading && !ordersError && <span className="badge-gold">{orders.length}</span>}
           </div>
@@ -327,12 +325,12 @@ export function CustomersClient({ customers: initial }: { customers: CustomerInf
               </thead>
               <tbody className="divide-y divide-line">
                 {paged.map((customer) => (
-                  <tr key={customer.email} className="h-[76px] transition-colors hover:bg-surface">
+                  <tr key={customer.key} className="h-[76px] transition-colors hover:bg-surface">
                     <td className="px-5">
                       <p className="truncate font-medium text-foreground" title={customer.name}>{customer.name}</p>
                       <div className="mt-1.5"><CustomerBadge repeat={customer.totalOrders > 1} labels={labels} /></div>
                     </td>
-                    <td className="px-5"><p className="truncate text-secondary" title={customer.email}>{customer.email}</p></td>
+                    <td className="px-5"><p className="truncate text-secondary" title={customer.email}>{customer.email || "—"}</p></td>
                     <td className="px-5"><p className="truncate text-secondary" title={customer.phone || undefined}>{customer.phone || "—"}</p></td>
                     <td className="px-5 text-center"><span className="inline-flex min-w-8 items-center justify-center rounded-full bg-surface px-2.5 py-1 text-xs font-semibold tabular-nums text-secondary">{customer.totalOrders}</span></td>
                     <td className="px-5 text-end font-semibold tabular-nums text-accent">{customer.totalSpent.toFixed(2)} DH</td>
@@ -348,11 +346,11 @@ export function CustomersClient({ customers: initial }: { customers: CustomerInf
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:hidden">
             {paged.map((customer) => (
-              <article key={customer.email} className="min-w-0 rounded-xl border border-line bg-card p-4">
+              <article key={customer.key} className="min-w-0 rounded-xl border border-line bg-card p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h2 className="truncate text-sm font-semibold text-foreground">{customer.name}</h2>
-                    <p className="mt-1 truncate text-xs text-secondary">{customer.email}</p>
+                    <p className="mt-1 truncate text-xs text-secondary">{customer.email || "—"}</p>
                   </div>
                   <CustomerBadge repeat={customer.totalOrders > 1} labels={labels} />
                 </div>

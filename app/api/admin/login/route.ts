@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { validateCredentials, createSessionDB, SESSION_COOKIE, MUST_CHANGE_COOKIE, SESSION_COOKIE_OPTIONS } from "@/lib/auth";
-import { checkRateLimit } from "@/lib/rate-limiter";
+import { consumeRateLimit, getTrustedClientIp } from "@/lib/shared-rate-limit";
 import { requireOrigin } from "@/lib/csrf";
 import { createAuditLog } from "@/lib/audit";
 import { logError } from "@/lib/logger";
@@ -13,6 +13,13 @@ export async function POST(request: Request) {
   if (originCheck) return originCheck;
 
   try {
+    const ip = getTrustedClientIp(request);
+    const globalLimit = await consumeRateLimit("login", "all", 180);
+    const networkLimit = globalLimit.allowed && ip ? await consumeRateLimit("login-network", ip, 45) : globalLimit;
+    if (!networkLimit.allowed) {
+      return NextResponse.json({ error: "Too many attempts" }, { status: 429, headers: { "Retry-After": String(networkLimit.retryAfter) } });
+    }
+
     let body: { email?: string; password?: string };
     try {
       body = await request.json();
@@ -25,7 +32,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Email and password are required" }, { status: 400 });
     }
 
-    if (typeof email !== "string" || typeof password !== "string") {
+    if (typeof email !== "string" || email.length > 254 || typeof password !== "string" || password.length > 512) {
       return NextResponse.json({ error: "Invalid input format" }, { status: 400 });
     }
 
@@ -33,16 +40,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
     }
 
-    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
     const normalizedEmail = email.trim().toLowerCase();
-    const rateKey = `login:${normalizedEmail}:${ip}`;
-    const rateCheck = checkRateLimit(rateKey, 10, 60_000);
-
+    const rateCheck = await consumeRateLimit("login-account", normalizedEmail, 10);
     if (!rateCheck.allowed) {
-      const retryAfter = Math.ceil((rateCheck.resetAt - Date.now()) / 1000);
       return NextResponse.json(
-        { error: `Too many attempts. Retry after ${retryAfter} seconds.` },
-        { status: 429, headers: { "Retry-After": String(retryAfter) } },
+        { error: `Too many attempts. Retry after ${rateCheck.retryAfter} seconds.` },
+        { status: 429, headers: { "Retry-After": String(rateCheck.retryAfter) } },
       );
     }
 
@@ -58,7 +61,7 @@ export async function POST(request: Request) {
         await createDeviceSession({
           adminId: admin.id,
           token: verified.sessionId,
-          ip,
+          ip: ip || "",
           userAgent: request.headers.get("user-agent") ?? "Unknown",
         });
       } catch (error) {
@@ -67,7 +70,7 @@ export async function POST(request: Request) {
     }
     await recordLogin({
       adminId: admin.id,
-      ip,
+      ip: ip || "",
       userAgent: request.headers.get("user-agent") ?? "Unknown",
       success: true,
     });
@@ -77,7 +80,7 @@ export async function POST(request: Request) {
     res.cookies.set(MUST_CHANGE_COOKIE, admin.mustChangePassword ? "1" : "0", SESSION_COOKIE_OPTIONS);
     res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
 
-    createAuditLog({ adminId: admin.id, action: "login", entity: "Admin", entityId: admin.id, ip });
+    createAuditLog({ adminId: admin.id, action: "login", entity: "Admin", entityId: admin.id, ip: ip || "" });
     return res;
   } catch (e) {
     logError(e, "ADMIN_LOGIN");

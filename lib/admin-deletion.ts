@@ -11,8 +11,8 @@ export async function deleteAdminAccount(id: string, actorId: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await prisma.$transaction(async tx => {
-        const actor = await tx.admin.findUnique({ where: { id: actorId }, select: { id: true, role: true } });
-        if (!actor || actor.role !== "SUPER_ADMIN") throw new AdminDeletionError("FORBIDDEN", 403);
+        const actor = await tx.admin.findUnique({ where: { id: actorId }, select: { id: true, role: true, mustChangePassword: true } });
+        if (!actor || actor.role !== "SUPER_ADMIN" || actor.mustChangePassword) throw new AdminDeletionError("FORBIDDEN", 403);
         const target = await tx.admin.findUnique({ where: { id }, select: { id: true, name: true, email: true, role: true } });
         if (!target) throw new AdminDeletionError("ADMIN_NOT_FOUND", 404);
         if (await tx.admin.count() <= 1) throw new AdminDeletionError("CANNOT_DELETE_LAST_ADMIN");

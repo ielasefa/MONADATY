@@ -57,7 +57,7 @@ export async function getCategories(): Promise<StoredCategory[]> {
   return dbGetCategories();
 }
 
-export async function getOrders(options?: { take?: number; skip?: number }) {
+export async function getOrders(options?: { take?: number; skip?: number; customerKey?: string }) {
   return dbGetOrders(options);
 }
 

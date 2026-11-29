@@ -224,6 +224,7 @@ export async function createOrder(input: OrderCreateInput): Promise<OrderCreateR
               gallery: true,
               images: { select: { url: true, isCover: true, sortOrder: true } },
               price: true,
+              costPrice: true,
               stock: true,
               available: true,
               status: true,
@@ -316,6 +317,7 @@ export async function createOrder(input: OrderCreateInput): Promise<OrderCreateR
                 image: resolveDatabaseProductImage(product),
                 quantity: item.quantity,
                 unitPrice: product.price,
+                unitCost: product.costPrice?.trim() || null,
                 totalPrice: formatMoney(parseMoney(product.price) * item.quantity),
               };
             }),

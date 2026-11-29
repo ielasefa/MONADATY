@@ -63,6 +63,7 @@ export function validateEnv(): string[] {
   }
 
   if (process.env.NODE_ENV === "production") {
+    getSessionSecret();
     for (const name of ["APP_URL", "ALLOWED_ORIGINS", "UPLOAD_ROOT", "INVOICE_ROOT"]) {
       if (!process.env[name]) {
         throw new Error(`Missing required production environment variable: ${name}`);
@@ -88,6 +89,9 @@ export function getSessionSecret(): string {
       "  Description: HMAC signing key for session tokens (min 32 chars)\n" +
       "  See .env.example for configuration.",
     );
+  }
+  if (process.env.NODE_ENV === "production" && /^change-this-/i.test(secret)) {
+    throw new Error("SESSION_SECRET must not use a placeholder value.");
   }
   if (secret.length < 32) {
     throw new Error(

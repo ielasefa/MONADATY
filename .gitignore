@@ -1,10 +1,8 @@
 node_modules
 # Keep environment variables out of version control
 .env
-.env.local
-.env.tmp
-
-.env.*.local
+.env.*
+!.env.example
 
 /generated/prisma
 .next/
@@ -22,3 +20,10 @@ deploy/
 
 .next-navigation-qa/
 .next-admin-qa/
+
+# Local Next.js builds and QA output
+.next-*/
+/visual-qa/
+
+*.sql.gz.cms
+*.tar.gz.cms

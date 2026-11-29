@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedAdmin, MUST_CHANGE_COOKIE, SESSION_COOKIE_OPTIONS } from "@/lib/auth";
 import { requireOrigin } from "@/lib/csrf";
-import { rateLimit } from "@/lib/rate-limiter";
+import { consumeRateLimit, getTrustedClientIp } from "@/lib/shared-rate-limit";
 import { createAuditLog } from "@/lib/audit";
 import { logError } from "@/lib/logger";
 
@@ -11,16 +11,19 @@ export async function POST(request: Request) {
   const originCheck = requireOrigin(request);
   if (originCheck) return originCheck;
 
-  const ip = request.headers.get("x-forwarded-for") || "unknown";
-  const limited = rateLimit(`change-pw:${ip}`, 5, 60_000);
-  if (limited) {
-    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
-  }
-
+  const ip = getTrustedClientIp(request) || "";
   try {
-    const admin = await getAuthenticatedAdmin();
+    const globalLimit = await consumeRateLimit("change-pw", "all", 120);
+    if (!globalLimit.allowed) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: { "Retry-After": String(globalLimit.retryAfter) } });
+    }
+    const admin = await getAuthenticatedAdmin({ allowPasswordChange: true });
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const accountLimit = await consumeRateLimit("change-pw-account", admin.id, 5);
+    if (!accountLimit.allowed) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: { "Retry-After": String(accountLimit.retryAfter) } });
     }
 
     const { currentPassword, newPassword, confirmPassword } = await request.json();

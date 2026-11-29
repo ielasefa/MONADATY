@@ -107,8 +107,6 @@ export function AdminManagement({ admins: initialAdmins, currentAdminId }: { adm
         </button>
       </div>
 
-      <p className="admin-team-history-note" role="note">{labels.history_kept}</p>
-
       {showCreate && (
         <div className="mb-6 luxury-card p-4 sm:p-7">
           <h2 className="mb-5 text-base font-semibold text-foreground">{t("create_new_admin")}</h2>

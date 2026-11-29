@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { groupCustomers } from "./customers";
 import type { Prisma } from "@/generated/prisma/client";
 
 function parsePrice(val: string | null): number {
@@ -14,9 +15,13 @@ function reportableOrderWhere(from: Date, to: Date): Prisma.OrderWhereInput {
   };
 }
 
+function paidOrderWhere(from: Date, to: Date): Prisma.OrderWhereInput {
+  return { ...reportableOrderWhere(from, to), paymentStatus: "paid" };
+}
+
 export async function getSalesReport(from: Date, to: Date) {
   const orders = await prisma.order.findMany({
-    where: reportableOrderWhere(from, to),
+    where: paidOrderWhere(from, to),
     include: { items: true },
     orderBy: { createdAt: "asc" },
   });
@@ -46,7 +51,7 @@ export async function getSalesReport(from: Date, to: Date) {
 
 export async function getRevenueReport(from: Date, to: Date) {
   const orders = await prisma.order.findMany({
-    where: reportableOrderWhere(from, to),
+    where: paidOrderWhere(from, to),
     orderBy: { createdAt: "asc" },
   });
 
@@ -66,23 +71,23 @@ export async function getRevenueReport(from: Date, to: Date) {
     subtotalRevenue,
     shippingRevenue,
     discountTotal,
-    netRevenue: totalRevenue - discountTotal,
+    netRevenue: totalRevenue,
     monthlyData: Object.entries(monthlyData).map(([month, revenue]) => ({ month, revenue })),
   };
 }
 
 export async function getProfitReport(from: Date, to: Date) {
   const orders = await prisma.order.findMany({
-    where: reportableOrderWhere(from, to),
+    where: paidOrderWhere(from, to),
     include: {
-      items: { include: { product: { select: { costPrice: true } } } },
+      items: { select: { unitCost: true, quantity: true } },
     },
   });
 
   const totalRevenue = orders.reduce((sum, order) => sum + parsePrice(order.total), 0);
   const totalCost = orders.reduce(
     (sum, order) => sum + order.items.reduce(
-      (itemSum, item) => itemSum + parsePrice(item.product?.costPrice ?? null) * item.quantity,
+      (itemSum, item) => itemSum + parsePrice(item.unitCost) * item.quantity,
       0,
     ),
     0,
@@ -90,35 +95,34 @@ export async function getProfitReport(from: Date, to: Date) {
   const profit = totalRevenue - totalCost;
   const margin = totalRevenue > 0 ? (profit / totalRevenue) * 100 : 0;
 
-  return { orderCount: orders.length, totalRevenue, totalCost, profit, margin: Math.round(margin * 100) / 100 };
+  const missingCostItems = orders.reduce((sum, order) => sum + order.items.filter(item => item.unitCost === null).length, 0);
+  return {
+    orderCount: orders.length,
+    totalRevenue,
+    totalCost,
+    missingCostItems,
+    profit: missingCostItems ? null : profit,
+    margin: missingCostItems ? null : Math.round(margin * 100) / 100,
+  };
 }
 
 export async function getCustomersReport(from: Date, to: Date) {
   const orders = await prisma.order.findMany({
     where: reportableOrderWhere(from, to),
-    select: { customerEmail: true, customerName: true, total: true, createdAt: true },
+    select: { orderNumber: true, phone: true, customerEmail: true, customerName: true, city: true, address: true, postalCode: true, total: true, createdAt: true },
     orderBy: { createdAt: "desc" },
   });
 
-  const customerMap = new Map<string, { name: string; orders: number; total: number; firstOrder: Date; lastOrder: Date }>();
-  for (const o of orders) {
-    const existing = customerMap.get(o.customerEmail);
-    if (existing) {
-      existing.orders++;
-      existing.total += parsePrice(o.total);
-      if (o.createdAt > existing.lastOrder) existing.lastOrder = o.createdAt;
-    } else {
-      customerMap.set(o.customerEmail, {
-        name: o.customerName,
-        orders: 1,
-        total: parsePrice(o.total),
-        firstOrder: o.createdAt,
-        lastOrder: o.createdAt,
-      });
-    }
-  }
-
-  const customers = Array.from(customerMap.entries()).map(([email, data]) => ({ email, ...data }));
+  const customers = groupCustomers(orders).map(customer => ({
+    key: customer.key,
+    email: customer.email,
+    phone: customer.phone,
+    name: customer.name,
+    orders: customer.totalOrders,
+    total: customer.totalSpent,
+    firstOrder: customer.createdAt,
+    lastOrder: customer.lastOrderDate,
+  }));
   const totalCustomers = customers.length;
   const avgOrdersPerCustomer = totalCustomers > 0 ? customers.reduce((s, c) => s + c.orders, 0) / totalCustomers : 0;
   const avgSpentPerCustomer = totalCustomers > 0 ? customers.reduce((s, c) => s + c.total, 0) / totalCustomers : 0;
@@ -158,7 +162,7 @@ export async function getOrdersReport(from: Date, to: Date) {
 export async function getProductsReport(from: Date, to: Date) {
   const items = await prisma.orderItem.findMany({
     where: {
-      order: reportableOrderWhere(from, to),
+      order: paidOrderWhere(from, to),
     },
     select: { name: true, quantity: true, totalPrice: true, productId: true },
   });

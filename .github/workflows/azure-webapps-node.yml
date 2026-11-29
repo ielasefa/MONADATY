@@ -11,6 +11,10 @@ on:
         required: true
         type: boolean
         default: false
+      initialize_production_security:
+        description: "Provision the restricted database login and invalidate existing admin sessions"
+        type: boolean
+        default: false
 
 env:
   NODE_VERSION: "22.x"
@@ -22,6 +26,10 @@ env:
 
 permissions:
   contents: read
+
+concurrency:
+  group: monadaty-production
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -187,6 +195,13 @@ jobs:
             exit 1
           }
 
+          for weight in regular bold; do
+            test -s "deploy/app/fonts/dejavu-sans-pdf-$weight.ttf" || {
+              echo "::error::Invoice PDF font missing from deployment"
+              exit 1
+            }
+          done
+
           test -d deploy/node_modules/@react-pdf/renderer || {
             echo "::error::React PDF runtime package missing"
             exit 1
@@ -215,6 +230,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    env:
+      MAINTENANCE_URL: ${{ secrets.DATABASE_MIGRATION_URL || secrets.DATABASE_URL }}
+      INITIALIZE_PRODUCTION_RUNTIME: ${{ inputs.initialize_production_security == true }}
 
     permissions:
       id-token: write
@@ -222,7 +240,6 @@ jobs:
 
     steps:
       - name: Check migration branch
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
         run: |
           test "$GITHUB_REF" = "refs/heads/main" || {
             echo "::error::Run the production migration from the main branch only"
@@ -230,7 +247,6 @@ jobs:
           }
 
       - name: Check out migration files
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
         uses: actions/checkout@v4
 
       - name: Download deployment artifact
@@ -289,21 +305,18 @@ jobs:
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_512A21CFD02A4B24A323A0028DCEFF84 }}
 
       - name: Set up Node.js for database backup and migration
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - name: Install PostgreSQL client and project dependencies
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
         run: |
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
           npm ci
 
       - name: Read the production database connection from Azure
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
         env:
           AZURE_WEBAPP_NAME: ${{ env.AZURE_WEBAPP_NAME }}
         run: |
@@ -338,46 +351,88 @@ jobs:
           echo "::add-mask::$database_ca"
           {
             printf 'DATABASE_URL=%s\n' "$database_url"
+            printf 'AZURE_DATABASE_URL=%s\n' "$database_url"
             printf 'DATABASE_CA_CERT_BASE64=%s\n' "$database_ca"
+            printf 'AZURE_RESOURCE_GROUP=%s\n' "$resource_group"
           } >> "$GITHUB_ENV"
 
+      - name: Check the release schema
+        id: release-schema
+        run: npx tsx scripts/apply-order-item-cost-migration.ts
+
       - name: Back up production database before migration
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
+        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
         env:
           BACKUP_DIR: ${{ runner.temp }}/monadaty-production-backup
-        run: npx tsx scripts/backup-db.ts
+        run: BACKUP_SOURCE_DATABASE_URL="$DATABASE_URL" DATABASE_URL="$MAINTENANCE_URL" npx tsx scripts/backup-db.ts
 
       - name: Verify production backup archive
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
+        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
         env:
           BACKUP_DIR: ${{ runner.temp }}/monadaty-production-backup
         run: |
+          set -euo pipefail
           backup_file="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'monadaty-backup-*.sql.gz' -print -quit)"
           test -n "$backup_file" || {
             echo "::error::Production database backup was not created"
             exit 1
           }
           gzip -t "$backup_file"
-          entries="$(gzip -dc "$backup_file" | pg_restore --list)"
-          for table in admins admin_logs product_history; do
+          entries="$(gzip -dc "$backup_file" | { pg_restore --list && cat > /dev/null; })"
+          for table in admins admin_logs product_history order_items; do
             printf '%s\n' "$entries" | grep -Eq "TABLE DATA public $table " || {
               echo "::error::Backup archive is missing the $table table data"
               exit 1
             }
           done
 
-      - name: Save production backup artifact
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
+      - name: Encrypt production backup with the recovery certificate
+        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
+        env:
+          BACKUP_DIR: ${{ runner.temp }}/monadaty-production-backup
+        run: |
+          set -euo pipefail
+          umask 077
+          shopt -s nullglob
+          dumps=("$BACKUP_DIR"/monadaty-backup-*.sql.gz)
+          test "${#dumps[@]}" -eq 1
+          openssl x509 -checkend 0 -noout -in scripts/backup-recipient.pem
+          openssl cms -encrypt -aes-256-gcm -binary -outform DER -in "${dumps[0]}" \
+            -out "$BACKUP_DIR/production-backup.sql.gz.cms" -recip scripts/backup-recipient.pem -keyopt rsa_padding_mode:oaep
+          test -s "$BACKUP_DIR/production-backup.sql.gz.cms"
+
+      - name: Save only the encrypted production backup
+        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
         uses: actions/upload-artifact@v4
         with:
-          name: monadaty-production-pre-admin-delete-${{ github.run_id }}
-          path: ${{ runner.temp }}/monadaty-production-backup/*.sql.gz
+          name: monadaty-encrypted-pre-migration-${{ github.run_id }}
+          path: ${{ runner.temp }}/monadaty-production-backup/production-backup.sql.gz.cms
           if-no-files-found: error
           retention-days: 30
 
+      - name: Clean up temporary database backups
+        if: always()
+        env:
+          BACKUP_DIR: ${{ runner.temp }}/monadaty-production-backup
+        run: rm -rf -- "$BACKUP_DIR"
+
       - name: Apply the admin deletion database migration
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_admin_delete_migration }}
-        run: npx tsx scripts/apply-admin-delete-migration.ts
+        if: inputs.apply_admin_delete_migration
+        run: DATABASE_URL="$MAINTENANCE_URL" npx tsx scripts/apply-admin-delete-migration.ts
+
+      - name: Provision the restricted application login
+        if: inputs.initialize_production_security
+        run: npx tsx scripts/provision-production-runtime.ts
+
+      - name: Verify the Azure runtime database role
+        run: npx tsx scripts/apply-order-item-cost-migration.ts --check-role
+
+      - name: Apply the release migrations
+        if: steps.release-schema.outputs.needed == 'true' || inputs.initialize_production_security
+        run: DATABASE_URL="$MAINTENANCE_URL" npx tsx scripts/apply-order-item-cost-migration.ts --apply
+
+      - name: Verify the runtime can use the new schema
+        run: npx tsx scripts/apply-order-item-cost-migration.ts --check-runtime
 
       - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
@@ -385,6 +440,42 @@ jobs:
           app-name: ${{ env.AZURE_WEBAPP_NAME }}
           slot-name: Production
           package: ./deploy
+
+      - name: Activate the database login and new session signing key
+        if: inputs.initialize_production_security
+        env:
+          RELEASE_SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${#RELEASE_SESSION_SECRET}" -ge 32
+          settings="$(mktemp)"
+          trap 'rm -- "$settings"' EXIT
+          node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({
+            DATABASE_URL: process.env.DATABASE_URL,
+            SESSION_SECRET: process.env.RELEASE_SESSION_SECRET,
+          }));' "$settings"
+          az webapp config appsettings set --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+            --settings "@$settings" --only-show-errors --output none
+          configured_url="$(az webapp config appsettings list --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+            --query "[?name=='DATABASE_URL'].value | [0]" --output tsv)"
+          test "$configured_url" = "$DATABASE_URL"
+
+          for attempt in $(seq 1 18); do
+            if curl --fail --silent --max-time 12 https://monadaty.com/api/health/public | jq -e '.database == "connected"' >/dev/null; then
+              echo "Production verified with the new application settings."
+              exit 0
+            fi
+            sleep 5
+          done
+
+          if [ "${PRODUCTION_DATABASE_CHANGED:-false}" = true ]; then
+            node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({DATABASE_URL:process.env.AZURE_DATABASE_URL}));' "$settings"
+            az webapp config appsettings set --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+              --settings "@$settings" --only-show-errors --output none
+          fi
+          echo "::error::The production database health check did not pass after changing settings"
+          exit 1
 
       - name: Restart application and verify the live release
         shell: bash
@@ -411,3 +502,13 @@ jobs:
           done
           echo "::error::The domain is not serving the newly deployed commit"
           exit 1
+
+      - name: Verify production pages and require admin password renewal
+        if: inputs.initialize_production_security
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --max-time 15 https://monadaty.com/shop --output /dev/null
+          curl --fail --silent --max-time 15 https://monadaty.com/admin/login --output /dev/null
+          curl --fail --silent --max-time 15 https://monadaty.com/api/health/public | jq -e '.database == "connected"' >/dev/null
+          npx tsx scripts/provision-production-runtime.ts --require-password-changes

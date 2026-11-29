@@ -70,7 +70,9 @@ export function Hero({ settings, fallbackImage, preview = false, collectionsHref
       ar: { left: "18.3%", top: "72%", width: "19%", height: "11%" },
     } as const;
     return (
-      <section className="market-hero market-hero-reference" data-language={lang} aria-label={hero.imageAlt}>
+      <section className="market-hero market-hero-reference" data-language={lang} aria-labelledby="home-hero-title">
+        <h1 id="home-hero-title" className="sr-only">{hero.title}</h1>
+        <p className="sr-only">{hero.description}</p>
         <Image
           src={heroImages[lang]}
           alt={hero.imageAlt}

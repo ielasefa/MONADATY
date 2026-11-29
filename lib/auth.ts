@@ -77,7 +77,9 @@ type IsAuthenticatedResult = {
   role: "SUPER_ADMIN" | "ADMIN";
 };
 
-export async function isAuthenticated(): Promise<IsAuthenticatedResult | false> {
+type SessionAccess = { allowPasswordChange?: boolean };
+
+export async function isAuthenticated(options: SessionAccess = {}): Promise<IsAuthenticatedResult | false> {
   const cookieStore = await cookies();
   const signed = cookieStore.get(SESSION_COOKIE)?.value;
   if (!signed) return false;
@@ -88,11 +90,11 @@ export async function isAuthenticated(): Promise<IsAuthenticatedResult | false> 
     where: { sessionToken: hashedToken },
     select: { id: true, mustChangePassword: true, lastLoginAt: true, role: true },
   });
-  if (!admin) return false;
+  if (!admin || (admin.mustChangePassword && !options.allowPasswordChange)) return false;
   return { id: admin.id, mustChangePassword: admin.mustChangePassword, lastLoginAt: admin.lastLoginAt, role: admin.role as "SUPER_ADMIN" | "ADMIN" };
 }
 
-export async function getAuthenticatedAdmin(): Promise<AuthenticatedAdmin | null> {
+export async function getAuthenticatedAdmin(options: SessionAccess = {}): Promise<AuthenticatedAdmin | null> {
   try {
     const cookieStore = await cookies();
     const signed = cookieStore.get(SESSION_COOKIE)?.value;
@@ -104,7 +106,7 @@ export async function getAuthenticatedAdmin(): Promise<AuthenticatedAdmin | null
       where: { sessionToken: hashedToken },
       select: { id: true, email: true, name: true, mustChangePassword: true, lastLoginAt: true, role: true },
     });
-    if (!admin) return null;
+    if (!admin || (admin.mustChangePassword && !options.allowPasswordChange)) return null;
     return {
       id: admin.id,
       email: admin.email,

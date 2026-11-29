@@ -3,48 +3,15 @@
 // GET /policies/security-policy.log
 // Returns the security policy text for documentation
 
-const isDev = process.env.NODE_ENV === "development";
-
-function buildCSP() {
-  const directives = [
-    "default-src 'self'",
-    "base-uri 'self'",
-    "object-src 'none'",
-    "frame-ancestors 'none'",
-    "frame-src 'none'",
-    "form-action 'self'",
-    "manifest-src 'self'",
-
-    // Scripts
-    "script-src 'self' 'unsafe-inline'" + (isDev ? " 'unsafe-eval'" : ""),
-    "script-src-attr 'unsafe-inline'",
-
-    // Styles
-    "style-src 'self' 'unsafe-inline'",
-    "style-src-attr 'unsafe-inline'",
-
-    // Images
-    "img-src 'self' data: blob:",
-
-    // Fonts
-    "font-src 'self' data:",
-
-    // Workers
-    "worker-src 'self'",
-
-    // Connections
-    "connect-src 'self'" + (isDev ? " ws: wss:" : ""),
-  ];
-
-  return directives.join("; ");
-}
-
-const CONTENT_SECURITY_POLICY = buildCSP();
+const isProduction = process.env.NODE_ENV === "production";
 
 module.exports = {
   distDir: process.env.MONADATY_BUILD_DIR || ".next",
   // IMPORTANT FOR AZURE DEPLOYMENT
   output: "standalone",
+  outputFileTracingIncludes: {
+    "/api/admin/invoices/create": ["./app/fonts/dejavu-sans-pdf-*.ttf"],
+  },
   deploymentId: process.env.DEPLOYMENT_VERSION,
 
   productionBrowserSourceMaps: false,
@@ -71,10 +38,7 @@ module.exports = {
             key: "Referrer-Policy",
             value: "strict-origin-when-cross-origin",
           },
-          {
-            key: "Content-Security-Policy",
-            value: CONTENT_SECURITY_POLICY,
-          },
+          ...(isProduction ? [{ key: "Strict-Transport-Security", value: "max-age=31536000" }] : []),
           {
             key: "Permissions-Policy",
             value:

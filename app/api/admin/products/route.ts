@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidateTag, revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { getAuthenticatedAdmin } from "@/lib/auth";
+import { hasInventoryPermission } from "@/lib/inventory-api";
 import { requireAdmin } from "@/lib/auth-guard";
 import { requireOrigin } from "@/lib/csrf";
 import { logError } from "@/lib/logger";
@@ -90,6 +92,12 @@ export async function POST(request: NextRequest) {
       ? String(costPrice).trim()
       : "";
     const finalStock = typeof stock === "number" ? Math.max(0, Math.floor(stock)) : 0;
+    if (finalStock > 0) {
+      const admin = await getAuthenticatedAdmin();
+      if (!admin || !await hasInventoryPermission(admin, "inventory")) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
     const finalLowStock = typeof lowStockThreshold === "number" ? Math.max(1, Math.floor(lowStockThreshold)) : 5;
     const finalStatus = ALLOWED_STATUSES.includes(status) ? status : "Draft";
 

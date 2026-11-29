@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   res.headers.set("Expires", "0");
 
   try {
-    const admin = await getAuthenticatedAdmin();
+    const admin = await getAuthenticatedAdmin({ allowPasswordChange: true });
     const ip = request.headers.get("x-forwarded-for") || "unknown";
 
     if (admin) {

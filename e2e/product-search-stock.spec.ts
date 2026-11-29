@@ -71,7 +71,7 @@ test("storefront and admin product search, stock, pagination and navigation stay
 
     await page.goto(`/admin/products?search=${encodeURIComponent(`coca cola low ${suffix}`)}&stock=low`);
     await expect(page.getByRole("link", { name: `E2E Coca Cola Low ${suffix}`, exact: true }).first()).toBeVisible();
-    await expect(page.getByTestId("product-stock").first()).toContainText(/Low stock|Stock faible/i);
+    await expect(page.getByTestId("product-stock").first()).toContainText(/Low stock|Stock faible|مخزون منخفض/i);
     await expect(page.getByTestId("product-total")).toContainText("1");
     await expect(page.getByRole("link", { name: `E2E Coca Cola Full ${suffix}`, exact: true })).toHaveCount(0);
     const adminDocumentStart = await page.evaluate(() => performance.timeOrigin);
@@ -83,7 +83,7 @@ test("storefront and admin product search, stock, pagination and navigation stay
     await expect(page).toHaveURL(/stock=out/);
     await expect.poll(() => new URL(page.url()).searchParams.get("search")).toBe(`water out ${suffix}`);
     await expect(page.getByRole("link", { name: `E2E Water Out ${suffix}`, exact: true }).first()).toBeVisible();
-    await expect(page.getByTestId("product-stock").first()).toContainText(/Out of stock|Rupture de stock/i);
+    await expect(page.getByTestId("product-stock").first()).toContainText(/Out of stock|Rupture de stock|نفد (?:من )?المخزون/i);
     await page.getByTestId("product-stock-filter").selectOption("low");
     await page.getByTestId("product-search").fill(`coca cola low ${suffix}`);
     await expect(page).toHaveURL(/stock=low/);

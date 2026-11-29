@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: monadaty-monthly-backup
@@ -18,35 +19,83 @@ jobs:
     # Activate after the Drive credentials and folder have been configured.
     if: github.event_name == 'workflow_dispatch' || vars.GOOGLE_DRIVE_BACKUPS_ENABLED == 'true'
     runs-on: ubuntu-latest
-    container: postgres:18-bookworm
     timeout-minutes: 30
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      DATABASE_CA_CERT_BASE64: ${{ secrets.DATABASE_CA_CERT_BASE64 }}
       GOOGLE_DRIVE_ID: ${{ secrets.GOOGLE_DRIVE_ID }}
       GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
       GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
       GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
-      BACKUP_DIR: ${{ github.workspace }}/backups
+      MAINTENANCE_URL: ${{ secrets.DATABASE_MIGRATION_URL || secrets.DATABASE_URL }}
+      BACKUP_DIR: ${{ runner.temp }}/monadaty-monthly-backup
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.x'
-          cache: npm
       - name: Check backup configuration
         shell: bash
         run: |
-          for setting in DATABASE_URL DATABASE_CA_CERT_BASE64 GOOGLE_DRIVE_ID GOOGLE_DRIVE_CLIENT_ID GOOGLE_DRIVE_CLIENT_SECRET GOOGLE_DRIVE_REFRESH_TOKEN; do
+          for setting in GOOGLE_DRIVE_ID GOOGLE_DRIVE_CLIENT_ID GOOGLE_DRIVE_CLIENT_SECRET GOOGLE_DRIVE_REFRESH_TOKEN; do
             if [ -z "${!setting}" ]; then
               echo "::error::Missing GitHub Secret: $setting"
               exit 1
             fi
           done
-      - name: Install dependencies
-        run: npm ci
+          test -n "$MAINTENANCE_URL" || {
+            echo "::error::Configure the PostgreSQL maintenance connection for backups"
+            exit 1
+          }
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_EDE91C85784246F0B7EC08FBE9E4383A }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_0EFD8B8BDF5C478C919156C9993FB4F7 }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_512A21CFD02A4B24A323A0028DCEFF84 }}
+      - name: Read production database connection from Azure
+        env:
+          AZURE_WEBAPP_NAME: monadaty-ilyas
+        run: |
+          set -euo pipefail
+          resource_group="$(az webapp list --query "[?name=='${AZURE_WEBAPP_NAME}'].resourceGroup | [0]" --output tsv)"
+          test -n "$resource_group" && test "$resource_group" != "None" || {
+            echo "::error::Could not resolve the Azure Web App resource group"
+            exit 1
+          }
+
+          database_url="$(az webapp config appsettings list \
+            --name "$AZURE_WEBAPP_NAME" \
+            --resource-group "$resource_group" \
+            --query "[?name=='DATABASE_URL'].value | [0]" \
+            --output tsv)"
+          database_ca="$(az webapp config appsettings list \
+            --name "$AZURE_WEBAPP_NAME" \
+            --resource-group "$resource_group" \
+            --query "[?name=='DATABASE_CA_CERT_BASE64'].value | [0]" \
+            --output tsv)"
+
+          test -n "$database_url" && test "$database_url" != "None" || {
+            echo "::error::DATABASE_URL is missing from Azure Web App settings"
+            exit 1
+          }
+          test -n "$database_ca" && test "$database_ca" != "None" || {
+            echo "::error::DATABASE_CA_CERT_BASE64 is missing from Azure Web App settings"
+            exit 1
+          }
+
+          echo "::add-mask::$database_url"
+          echo "::add-mask::$database_ca"
+          {
+            printf 'DATABASE_URL=%s\n' "$database_url"
+            printf 'DATABASE_CA_CERT_BASE64=%s\n' "$database_ca"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+      - name: Install PostgreSQL client and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          npm ci
       - name: Back up production database
-        run: npx tsx scripts/backup-db.ts
+        run: BACKUP_SOURCE_DATABASE_URL="$DATABASE_URL" DATABASE_URL="$MAINTENANCE_URL" npx tsx scripts/backup-db.ts
       - name: Validate archive before upload
         shell: bash
         run: |
@@ -55,10 +104,43 @@ jobs:
           archives=("$BACKUP_DIR"/monadaty-backup-*.sql.gz)
           test "${#archives[@]}" -eq 1
           gzip -t "${archives[0]}"
-          gzip -dc "${archives[0]}" | pg_restore --list > /dev/null
+          gzip -dc "${archives[0]}" | { pg_restore --list > /dev/null && cat > /dev/null; }
+      - name: Package the database, uploads and invoices
+        env:
+          AZURE_WEBAPP_NAME: monadaty-ilyas
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          token="$(az account get-access-token --query accessToken --output tsv)"
+          test -n "$token"
+          echo "::add-mask::$token"
+
+          for folder in uploads invoices; do
+            curl --fail --silent --show-error --retry 2 --max-time 300 \
+              --header "Authorization: Bearer $token" \
+              --output "$BACKUP_DIR/$folder.zip" \
+              "https://$AZURE_WEBAPP_NAME.scm.azurewebsites.net/api/zip/data/monadaty/$folder/"
+            python3 -c 'import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              if archive.testzip() is not None:
+                  sys.exit("Azure ZIP integrity check failed")' "$BACKUP_DIR/$folder.zip"
+          done
+
+          shopt -s nullglob
+          dumps=("$BACKUP_DIR"/monadaty-backup-*.sql.gz)
+          test "${#dumps[@]}" -eq 1
+          bundle="$BACKUP_DIR/monadaty-full-$(date -u +%Y-%m-%dT%H-%M-%SZ).tar.gz"
+          tar -czf "$bundle" -C "$BACKUP_DIR" "$(basename "${dumps[0]}")" uploads.zip invoices.zip
+          tar -tzf "$bundle" >/dev/null
+          openssl x509 -checkend 0 -noout -in scripts/backup-recipient.pem
+          openssl cms -encrypt -aes-256-gcm -binary -outform DER -in "$bundle" \
+            -out "$bundle.cms" -recip scripts/backup-recipient.pem -keyopt rsa_padding_mode:oaep
+          test -s "$bundle.cms"
+          printf 'MONADATY_BACKUP_BUNDLE=%s\n' "$bundle.cms" >> "$GITHUB_ENV"
       - name: Upload to Google Drive and verify checksum
-        run: npx tsx scripts/upload-google-drive.ts
-      - name: Remove temporary database archives
+        run: npx tsx scripts/upload-google-drive.ts "$MONADATY_BACKUP_BUNDLE"
+      - name: Remove temporary backup files
         if: always()
         shell: bash
         run: rm -rf -- "$BACKUP_DIR"

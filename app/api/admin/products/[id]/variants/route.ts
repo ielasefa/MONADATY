@@ -2,6 +2,7 @@ import { logError } from "@/lib/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth-guard";
+import { hasInventoryPermission } from "@/lib/inventory-api";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { requireOrigin } from "@/lib/csrf";
 
@@ -50,6 +51,10 @@ export async function POST(
   try {
     const body = await request.json();
     const { name, size, price, salePrice, stock, sku, barcode, image, weight, status, isDefault } = body;
+
+    if (typeof stock === "number" && stock > 0 && !await hasInventoryPermission(admin, "inventory")) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     // Get max sort order
     const maxSort = await prisma.productVariant.findFirst({
@@ -127,6 +132,8 @@ export async function PUT(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  if (!await hasInventoryPermission(admin, "inventory")) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
   const { id } = await params;
 
   try {
@@ -151,7 +158,7 @@ export async function PUT(
         }
 
         await prisma.productVariant.update({
-          where: { id: v.id },
+          where: { id: v.id, productId: id },
           data: {
             name: v.name?.trim() ?? "",
             size: v.size?.trim() ?? "",

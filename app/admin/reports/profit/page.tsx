@@ -4,8 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 
 export default function ProfitReportPage() {
-  const { t } = useTranslation("admin");
-  const [data, setData] = useState({ orderCount: 0, totalRevenue: 0, totalCost: 0, profit: 0, margin: 0 });
+  const { t, lang } = useTranslation("admin");
+  const [data, setData] = useState({ orderCount: 0, totalRevenue: 0, totalCost: 0, missingCostItems: 0, profit: null as number | null, margin: null as number | null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
@@ -37,6 +37,12 @@ export default function ProfitReportPage() {
       {error && <div role="alert" className="mb-6 rounded-card border border-burgundy/20 bg-burgundy/[0.04] p-4 text-sm text-burgundy">{t("report_load_failed", "The report data could not be loaded. Refresh the page and try again.")}</div>}
       {!error && data.orderCount === 0 && <div className="mb-6 rounded-card border border-line bg-white p-4 text-sm text-muted">{t("no_report_data", "No completed orders are available for this report yet.")}</div>}
 
+      {!error && data.missingCostItems > 0 && (
+        <p role="status" className="mb-6 rounded-card border border-line bg-card p-4 text-sm text-secondary">
+          {{ fr: "Certains articles n’ont pas de coût enregistré. Le bénéfice et la marge ne peuvent pas être calculés pour cette période.", en: "Some items have no recorded cost. Profit and margin are unavailable for this period.", ar: "بعض الأصناف ليس لها تكلفة مسجلة، لذلك لا يمكن حساب الربح أو الهامش لهذه الفترة." }[lang]}
+        </p>
+      )}
+
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
         <div className="rounded-card border border-line bg-card p-4">
           <p className="text-xs text-muted">{t("total_revenue")}</p>
@@ -44,15 +50,15 @@ export default function ProfitReportPage() {
         </div>
         <div className="rounded-card border border-line bg-card p-4">
           <p className="text-xs text-muted">{t("total_cost")}</p>
-          <p className="mt-1 text-xl font-semibold text-burgundy">{data.totalCost.toFixed(2)} DH</p>
+          <p className="mt-1 text-xl font-semibold text-burgundy">{data.missingCostItems ? "—" : `${data.totalCost.toFixed(2)} DH`}</p>
         </div>
         <div className="rounded-card border border-line bg-card p-4">
           <p className="text-xs text-muted">{t("net_profit", "Net Profit")}</p>
-          <p className={`mt-1 text-xl font-semibold ${data.profit >= 0 ? "text-accent" : "text-burgundy"}`}>{data.profit.toFixed(2)} DH</p>
+          <p className={`mt-1 text-xl font-semibold ${(data.profit ?? 0) >= 0 ? "text-accent" : "text-burgundy"}`}>{data.profit === null ? "—" : `${data.profit.toFixed(2)} DH`}</p>
         </div>
         <div className="rounded-card border border-line bg-card p-4">
           <p className="text-xs text-muted">{t("margin")}</p>
-          <p className={`mt-1 text-xl font-semibold ${data.margin >= 0 ? "text-accent" : "text-burgundy"}`}>{data.margin}%</p>
+          <p className={`mt-1 text-xl font-semibold ${(data.margin ?? 0) >= 0 ? "text-accent" : "text-burgundy"}`}>{data.margin === null ? "—" : `${data.margin}%`}</p>
         </div>
       </div>
     </div>

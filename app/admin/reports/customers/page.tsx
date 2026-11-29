@@ -5,7 +5,7 @@ import { useTranslation } from "@/hooks/useTranslation";
 
 export default function CustomersReportPage() {
   const { t } = useTranslation("admin");
-  const [data, setData] = useState<{ totalCustomers: number; avgOrdersPerCustomer: number; avgSpentPerCustomer: number; customers: any[] }>({ totalCustomers: 0, avgOrdersPerCustomer: 0, avgSpentPerCustomer: 0, customers: [] });
+  const [data, setData] = useState<{ totalCustomers: number; avgOrdersPerCustomer: number; avgSpentPerCustomer: number; customers: { key: string; email: string; phone: string; name: string; orders: number; total: number }[] }>({ totalCustomers: 0, avgOrdersPerCustomer: 0, avgSpentPerCustomer: 0, customers: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
@@ -57,16 +57,16 @@ export default function CustomersReportPage() {
           <table className="w-full text-start text-sm">
             <thead>
               <tr className="border-b border-line text-xs text-muted">
-                <th className="pb-3 font-medium">{t("email", "Email")}</th>
+                <th className="pb-3 font-medium">{t("contact", "Contact")}</th>
                 <th className="pb-3 font-medium">{t("name", "Name")}</th>
                 <th className="pb-3 font-medium">{t("orders", "Orders")}</th>
                 <th className="pb-3 font-medium">{t("total_spent")}</th>
               </tr>
             </thead>
             <tbody>
-              {data.customers.slice(0, 50).map((c: any, i: number) => (
-                <tr key={i} className="border-b border-line text-secondary">
-                  <td className="py-2.5">{c.email}</td>
+              {data.customers.slice(0, 50).map(c => (
+                <tr key={c.key} className="border-b border-line text-secondary">
+                  <td className="py-2.5">{c.email || c.phone || "—"}</td>
                   <td className="py-2.5">{c.name}</td>
                   <td className="py-2.5">{c.orders}</td>
                   <td className="py-2.5">{c.total.toFixed(2)} DH</td>

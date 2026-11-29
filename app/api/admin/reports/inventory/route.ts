@@ -1,11 +1,13 @@
 import { logError } from "@/lib/logger";
 import { NextRequest, NextResponse } from "next/server";
+import { hasInventoryPermission } from "@/lib/inventory-api";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(request: NextRequest) {
   const admin = await getAuthenticatedAdmin();
   if (!admin) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!await hasInventoryPermission(admin, "inventory")) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const { searchParams } = new URL(request.url);
   const from = searchParams.get("from") ? new Date(searchParams.get("from")!) : new Date(0);

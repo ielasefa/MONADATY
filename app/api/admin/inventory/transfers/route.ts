@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    const guard = await authGuard(request);
+    const guard = await authGuard(request, ["inventory", "warehouse"]);
     if (guard instanceof NextResponse) return guard;
     const { admin } = guard;
 

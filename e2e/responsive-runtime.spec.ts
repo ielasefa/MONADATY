@@ -31,26 +31,12 @@ async function expectNoPageOverflow(page: Page, route: string, width: number) {
   expect(dimensions.bodyScrollWidth, `${route} body overflows at ${width}px`).toBeLessThanOrEqual(dimensions.clientWidth);
 
   if (route === "/") {
-    const heroLayout = await page.locator("h1").first().evaluate((heading) => {
-      const description = heading.nextElementSibling;
-      const headingRect = heading.getBoundingClientRect();
-      const descriptionRect = description?.getBoundingClientRect();
-      return {
-        left: headingRect.left,
-        right: headingRect.right,
-        bottom: headingRect.bottom,
-        descriptionTop: descriptionRect?.top ?? Number.POSITIVE_INFINITY,
-        overflowX: getComputedStyle(heading).overflowX,
-        overflowY: getComputedStyle(heading).overflowY,
-        wordBreak: getComputedStyle(heading).wordBreak,
-      };
-    });
-    expect(heroLayout.left, `hero clips at ${width}px`).toBeGreaterThanOrEqual(0);
-    expect(heroLayout.right, `hero clips at ${width}px`).toBeLessThanOrEqual(dimensions.clientWidth);
-    expect(heroLayout.overflowX, `hero text is horizontally clipped at ${width}px`).toBe("visible");
-    expect(heroLayout.overflowY, `hero text is vertically clipped at ${width}px`).toBe("visible");
-    expect(heroLayout.wordBreak, `hero text breaks words at ${width}px`).not.toBe("break-all");
-    expect(heroLayout.bottom, `hero text overlaps its description at ${width}px`).toBeLessThanOrEqual(heroLayout.descriptionTop);
+    const hero = page.locator(".market-hero-reference");
+    await expect(hero.getByRole("heading", { level: 1 })).not.toBeEmpty();
+    const heroLayout = await hero.boundingBox();
+    expect(heroLayout).not.toBeNull();
+    expect(heroLayout!.x).toBeGreaterThanOrEqual(0);
+    expect(heroLayout!.x + heroLayout!.width).toBeLessThanOrEqual(dimensions.clientWidth);
   }
 }
 

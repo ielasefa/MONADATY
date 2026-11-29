@@ -598,6 +598,17 @@ export function CollectionsShowcase({
 /* ============================================================
    BRAND STORY / ABOUT
    ============================================================ */
+function localizeBrandStoryTitle(title: string, lang: "fr" | "en" | "ar") {
+  const normalized = title.replace(/\s+/g, " ").trim().toUpperCase();
+  if (!["BORN IN MOROCCO. BUILT AROUND", "BORN IN MOROCCO. BUILT AROUND TASTE."].includes(normalized)) return title;
+
+  return {
+    fr: "NÉE AU MAROC.\nPENSÉE AUTOUR DU GOÛT.",
+    en: "BORN IN MOROCCO.\nBUILT AROUND TASTE.",
+    ar: "وُلدت في المغرب.\nوصُنعت حول المذاق.",
+  }[lang];
+}
+
 export function BrandStory({
   image,
   title,
@@ -610,6 +621,9 @@ export function BrandStory({
   const { lang } = useTranslation("home");
   const copy = getLandingCopy(lang);
   const [intro, ...benefitLines] = copy.value.description.split("\n");
+  const legacyDescription = "Carefully sourced ingredients, intentionally crafted blends, and service designed for Morocco.";
+  const storyDescription = description.trim() === legacyDescription ? intro : description.trim() || intro;
+  const storyTitle = title && title !== "Our Story" ? localizeBrandStoryTitle(title, lang) : copy.value.title;
   const benefits = benefitLines.map((line) => {
     const [title, ...description] = line.split(" — ");
     return { title, description: description.join(" — ") };
@@ -622,10 +636,10 @@ export function BrandStory({
         <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-14 xl:gap-20">
           <Reveal className="lg:col-span-5">
             <div className="landing-eyebrow">{copy.value.eyebrow}</div>
-            <h2 className="landing-title mt-6 max-w-[12ch]">
-              {title && title !== "Our Story" ? title : copy.value.title}
+            <h2 className="landing-title mt-6 max-w-[12ch] whitespace-pre-line">
+              {storyTitle}
             </h2>
-            <p className="landing-body mt-6 max-w-lg">{description || intro}</p>
+            <p className="landing-body mt-6 max-w-lg">{storyDescription}</p>
 
             <div className="mt-8 grid grid-cols-1 border-b border-line sm:grid-cols-2">
               {benefits.map((benefit, index) => (

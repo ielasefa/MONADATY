@@ -24,7 +24,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     return <div className="min-h-screen bg-canvas">{children}</div>;
   }
 
-  const authed = await isAuthenticated();
+  const authed = await isAuthenticated({ allowPasswordChange: true });
 
   if (!authed) {
     redirect("/admin/login");

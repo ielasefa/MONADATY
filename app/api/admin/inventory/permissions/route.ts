@@ -1,6 +1,7 @@
 import { logError } from "@/lib/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { authGuard, errorResponse, successResponse } from "@/lib/inventory-api";
+import { prisma } from "@/lib/prisma";
 import { getAdminPermissions, setAdminPermissions } from "@/lib/inventory";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,9 @@ export async function GET(request: NextRequest) {
     if (guard instanceof NextResponse) return guard;
     const { admin } = guard;
 
-    const permissions = await getAdminPermissions(admin.id);
+    const targetId = request.nextUrl.searchParams.get("adminId") || admin.id;
+    if (targetId !== admin.id && admin.role !== "SUPER_ADMIN") return errorResponse("Forbidden", 403);
+    const permissions = await getAdminPermissions(targetId);
 
     return successResponse({ permissions });
   } catch (err) {
@@ -31,13 +34,20 @@ export async function PUT(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { inventory, warehouse, purchasing } = body;
+    const { inventory, warehouse, purchasing, adminId = admin.id } = body ?? {};
 
     if (inventory === undefined && warehouse === undefined && purchasing === undefined) {
       return errorResponse("At least one permission field is required");
     }
 
-    const result = await setAdminPermissions(admin.id, {
+    if (typeof adminId !== "string" || adminId.length > 100 ||
+        [inventory, warehouse, purchasing].some(value => value !== undefined && typeof value !== "boolean")) {
+      return errorResponse("Invalid permissions");
+    }
+    const target = await prisma.admin.findUnique({ where: { id: adminId }, select: { id: true } });
+    if (!target) return errorResponse("Admin not found", 404);
+
+    const result = await setAdminPermissions(target.id, {
       inventory,
       warehouse,
       purchasing,
