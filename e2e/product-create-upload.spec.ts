@@ -65,8 +65,8 @@ test("verified upload uses its final URL immediately and survives navigation", a
     expect(uploadedURL.startsWith("blob:")).toBe(false);
 
     await page.fill("#p-name", productName);
-    await page.fill("#p-regular", "17.50");
-    await page.fill("#p-stock", "9");
+    await page.fill("#p-regular", "17,50");
+    await page.fill("#p-stock", "0");
     await page.selectOption("#p-status", "Active");
     await page.locator('button[type="submit"]').first().click();
     await page.waitForURL(/\/admin\/products$/);
@@ -77,6 +77,7 @@ test("verified upload uses its final URL immediately and survives navigation", a
     });
     const product = (list.products || []).find((candidate: { name: string }) => candidate.name === productName);
     expect(product).toBeTruthy();
+    expect(product.price).toMatch(/^17\.50\b/);
     productId = product.id;
 
     await page.goto(`/admin/products/${productId}/edit`, { waitUntil: "load" });

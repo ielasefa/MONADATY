@@ -21,7 +21,7 @@ type OrderInfo = {
   deliveryCompany?: string;
 };
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
 }
 
@@ -57,12 +57,13 @@ async function sendEmail(templateKey: string, order: OrderInfo, statusLabel: str
     const htmlBody = tmpl?.body
       ? fillTemplate(tmpl.body, order, statusLabel, message)
       : `<p>${escapeHtml(message)}</p>`;
-    await resend.emails.send({
+    const { error } = await resend.emails.send({
       from: FROM_EMAIL,
       to: order.customerEmail,
       subject,
       html: htmlBody,
     });
+    if (error) throw new Error(`Resend rejected the email (${error.name}).`);
   } catch (e) {
     logError(e, `Failed to send ${templateKey} email`);
   }

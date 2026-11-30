@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrigin } from "@/lib/csrf";
 import { consumeRateLimit, getTrustedClientIp } from "@/lib/shared-rate-limit";
 import { logError } from "@/lib/logger";
+import { logRateLimitResult } from "@/lib/rate-limit-log";
 import { isCheckoutCity, isValidCheckoutEmail } from "@/lib/checkout-validators";
 
 const MOROCCAN_PHONE_REGEX = /^(\+212|0)([5-7]\d{8})$/;
@@ -20,9 +21,15 @@ function rateLimited(retryAfter: number) {
 export async function POST(request: Request) {
   const csrfError = requireOrigin(request);
   if (csrfError) return csrfError;
+  const startedAt = Date.now();
+  const ip = getTrustedClientIp(request);
+  const response = await createCheckoutOrder(request, ip);
+  await logRateLimitResult("/api/orders/create", ip, response.status, startedAt);
+  return response;
+}
 
+async function createCheckoutOrder(request: Request, ip: string | null) {
   try {
-    const ip = getTrustedClientIp(request);
     const globalLimit = await consumeRateLimit("checkout-request", "all", 300);
     if (!globalLimit.allowed) return rateLimited(globalLimit.retryAfter);
     if (ip) {

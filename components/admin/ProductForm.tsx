@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ImageUploader } from "@/components/admin/ImageUploader";
 import { CategoryCreateModal } from "@/components/admin/CategoryCreateModal";
 import { useTranslation } from "@/hooks/useTranslation";
+import { parseMoney, readMoney } from "@/lib/money";
 import type { ProductFormData } from "@/types";
 
 const AUTO_SAVE_INTERVAL = 10000;
@@ -34,13 +35,11 @@ function generateSku(name: string): string {
 }
 
 function stripCurrency(val: string): string {
-  return val.replace(/[^0-9.]/g, "");
+  return val.replace(/[^\p{Nd}.,٫٬+\-\s]/gu, "");
 }
 
 function formatPrice(val: string, currency: string): string {
-  const num = parseFloat(stripCurrency(val));
-  if (isNaN(num)) return `0.00 ${currency}`;
-  return `${num.toFixed(2)} ${currency}`;
+  return `${parseMoney(val).toFixed(2)} ${currency}`;
 }
 
 export function ProductForm() {
@@ -169,9 +168,7 @@ export function ProductForm() {
   };
 
   const handlePriceChange = (field: "regularPrice" | "salePrice" | "costPrice", val: string) => {
-    const cleaned = stripCurrency(val);
-    const num = parseFloat(cleaned);
-    updateField(field, isNaN(num) ? "" : cleaned);
+    updateField(field, stripCurrency(val));
   };
 
   const inventoryStatus = (() => {
@@ -181,19 +178,24 @@ export function ProductForm() {
   })();
 
   const profit = (() => {
-    const reg = parseFloat(form.regularPrice) || 0;
-    const cost = parseFloat(form.costPrice) || 0;
+    const reg = parseMoney(form.regularPrice);
+    const cost = parseMoney(form.costPrice);
     return reg - cost;
   })();
 
   const margin = (() => {
-    const reg = parseFloat(form.regularPrice) || 0;
+    const reg = parseMoney(form.regularPrice);
     if (reg <= 0) return 0;
     return (profit / reg) * 100;
   })();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const prices = [form.regularPrice, ...[form.salePrice, form.costPrice].filter(Boolean)];
+    if (prices.some(price => (readMoney(price) ?? -1) < 0)) {
+      toast.error(t("invalid_price", "Enter a valid price"));
+      return;
+    }
     setSaving(true);
 
     try {

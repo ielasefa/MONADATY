@@ -32,7 +32,7 @@ function stripCurrency(val: string): string {
 }
 
 export function VariantManager({ productId, variants, onVariantsChange, onHistoryChange }: Props) {
-  const { t } = useTranslation("admin");
+  const { t, lang } = useTranslation("admin");
   const [saving, setSaving] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newVariant, setNewVariant] = useState<ProductVariantData>({ ...EMPTY_VARIANT });
@@ -99,7 +99,18 @@ export function VariantManager({ productId, variants, onVariantsChange, onHistor
        const res = await fetch(`/api/admin/products/${productId}/variants/${variantId}`, {
          method: "DELETE",
        });
-       if (!res.ok) throw new Error(t("delete_failed"));
+       if (!res.ok) {
+         const result = await res.json().catch(() => null);
+         if (result?.code === "VARIANT_HAS_INVENTORY_HISTORY") {
+           toast.error({
+             ar: "عطّل هذا الخيار للاحتفاظ بسجل مخزونه.",
+             fr: "Désactivez cette variante pour conserver son historique de stock.",
+             en: "Mark this variant inactive to keep its inventory history.",
+           }[lang]);
+           return;
+         }
+         throw new Error(t("delete_failed"));
+       }
        onVariantsChange(variants.filter((v) => v.id !== variantId));
        onHistoryChange();
        toast.success(t("variant_deleted_success", "Variant deleted successfully"));

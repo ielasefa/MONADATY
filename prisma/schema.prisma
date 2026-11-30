@@ -812,6 +812,7 @@ model TwoFactor {
   secret    String   @default("")
   enabled   Boolean  @default(false)
   verified  Boolean  @default(false)
+  lastUsedStep Int   @default(-1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -873,6 +874,7 @@ model RateLimitLog {
   status    Int      @default(200)
   blocked   Boolean  @default(false)
   duration  Int      @default(0)
+  requestCount Int   @default(1)
   country   String   @default("")
   createdAt DateTime @default(now())
 

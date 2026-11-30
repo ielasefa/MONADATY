@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { prisma } from "./prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { validateEnv } from "./env-validator";
 import {
   MUST_CHANGE_COOKIE,
@@ -24,23 +25,21 @@ export {
 export async function validateCredentials(email: string, password: string) {
   const normalizedEmail = email.trim().toLowerCase();
   const admin = await prisma.admin.findUnique({ where: { email: normalizedEmail } });
-  if (!admin) return null;
-  const valid = await bcrypt.compare(password, admin.passwordHash);
-  if (!valid) return null;
-  return admin;
+  const hash = admin?.passwordHash ?? "$2b$12$vOkS9OziSLav3vY67wvhkut35S47Fd0nzslRYW698Y9tTqt5aDMnW";
+  return { admin, valid: await bcrypt.compare(password, hash) && admin !== null };
 }
 
 function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-export async function createSessionDB(admin: { id: string; mustChangePassword: boolean }): Promise<string> {
+export async function createSessionDB(adminId: string, tx: Prisma.TransactionClient): Promise<string> {
   const sessionId = crypto.randomUUID();
   const hashedToken = hashToken(sessionId);
   const signed = await signSessionToken(sessionId);
 
-  await prisma.admin.update({
-    where: { id: admin.id },
+  await tx.admin.update({
+    where: { id: adminId },
     data: { sessionToken: hashedToken, lastLoginAt: new Date() },
   });
 

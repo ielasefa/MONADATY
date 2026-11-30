@@ -14,6 +14,12 @@ const copy = {
   ar: { eyebrow: "مساحة المهنيين", title: "دخول الإدارة", intro: "سجّل الدخول لإدارة متجرك.", email: "البريد الإلكتروني", emailPlaceholder: "you@company.ma", password: "كلمة المرور", passwordPlaceholder: "كلمة المرور الخاصة بك", show: "إظهار كلمة المرور", hide: "إخفاء كلمة المرور", submit: "تسجيل الدخول", loading: "جارٍ تسجيل الدخول…", back: "العودة إلى المتجر", story: "متجرك،\nبين يديك.", description: "أدر منتجاتك وطلباتك واختيارات المشروبات من مساحة واحدة.", private: "إدارة موناداتي", invalid: "البريد الإلكتروني أو كلمة المرور غير صحيحة.", origin: "عنوان هذه الصفحة غير معتمد للدخول. افتح الصفحة من عنوان متجرك.", rate: "محاولات كثيرة مؤخراً. انتظر قليلاً قبل المحاولة مجدداً.", server: "تسجيل الدخول غير متاح مؤقتاً. حاول مجدداً بعد قليل.", network: "تعذّر الاتصال بالخادم. تحقق من اتصالك.", session: "تعذّر تأكيد تسجيل الدخول. أعد تحميل الصفحة وحاول مجدداً." },
 };
 
+const factorCopy = {
+  ar: { label: "رمز المصادقة أو الاسترداد", invalid: "رمز المصادقة أو الاسترداد غير صالح." },
+  fr: { label: "Code d’authentification ou de secours", invalid: "Le code d’authentification ou de secours est invalide." },
+  en: { label: "Authenticator or recovery code", invalid: "The authenticator or recovery code is invalid." },
+};
+
 export function AdminLoginForm({ requestedDestination, logoUrl }: { requestedDestination?: string; logoUrl?: string }) {
   const { lang } = useTranslation("auth");
   const labels = copy[lang];
@@ -22,6 +28,7 @@ export function AdminLoginForm({ requestedDestination, logoUrl }: { requestedDes
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,11 +41,16 @@ export function AdminLoginForm({ requestedDestination, logoUrl }: { requestedDes
       const response = await fetch("/api/admin/login", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: submittedEmail, password: submittedPassword }),
+        body: JSON.stringify({ email: submittedEmail, password: submittedPassword, code: fields.get("code") ?? undefined }),
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result?.success) {
-        setError(response.status === 401 ? labels.invalid : response.status === 403 ? labels.origin : response.status === 429 ? labels.rate : labels.server);
+        if (result?.code === "TWO_FACTOR_REQUIRED" || result?.code === "INVALID_TWO_FACTOR_CODE") {
+          setNeedsCode(true);
+          if (result.code === "INVALID_TWO_FACTOR_CODE") setError(factorCopy[lang].invalid);
+        } else {
+          setError(response.status === 401 ? labels.invalid : response.status === 403 ? labels.origin : response.status === 429 ? labels.rate : labels.server);
+        }
         setLoading(false); return;
       }
       const session = await fetch("/api/admin/session", { cache: "no-store", credentials: "same-origin" });
@@ -66,14 +78,14 @@ export function AdminLoginForm({ requestedDestination, logoUrl }: { requestedDes
             <div>
               <label htmlFor="login-email" className="mb-2 block text-sm font-medium">{labels.email}</label>
               <input id="login-email" name="email" type="email" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={loading} value={email}
-                onChange={event => { setEmail(event.target.value); setError(""); }} placeholder={labels.emailPlaceholder}
+                onChange={event => { setEmail(event.target.value); setError(""); setNeedsCode(false); }} placeholder={labels.emailPlaceholder}
                 className="market-login-input" aria-invalid={Boolean(error)} />
             </div>
             <div>
               <label htmlFor="login-password" className="mb-2 block text-sm font-medium">{labels.password}</label>
               <div className="relative">
                 <input id="login-password" name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required disabled={loading} value={password}
-                  onChange={event => { setPassword(event.target.value); setError(""); }} placeholder={labels.passwordPlaceholder}
+                  onChange={event => { setPassword(event.target.value); setError(""); setNeedsCode(false); }} placeholder={labels.passwordPlaceholder}
                   className="market-login-input pe-14" aria-invalid={Boolean(error)} />
                 <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? labels.hide : labels.show} aria-pressed={showPassword}
                   className="absolute end-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-secondary hover:bg-canvas hover:text-brand">
@@ -83,6 +95,13 @@ export function AdminLoginForm({ requestedDestination, logoUrl }: { requestedDes
                 </button>
               </div>
             </div>
+            {needsCode && (
+              <div>
+                <label htmlFor="login-code" className="mb-2 block text-sm font-medium">{factorCopy[lang].label}</label>
+                <input id="login-code" name="code" type="text" dir="ltr" autoComplete="one-time-code"
+                  maxLength={64} autoFocus required disabled={loading} className="market-login-input" />
+              </div>
+            )}
             {error && <p id="login-error" role="alert" className="rounded-lg border border-brand/20 bg-brand/5 px-4 py-3 text-sm leading-relaxed text-brand">{error}</p>}
             <button type="submit" disabled={loading} className="btn-primary min-h-12 w-full disabled:cursor-wait disabled:opacity-60">
               {loading && <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />}

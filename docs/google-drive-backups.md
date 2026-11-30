@@ -54,4 +54,6 @@ The **Initialize production security** option provisions the application login a
 
 MONADATY uses Prisma through a direct PostgreSQL connection. Turn off the Supabase Data API for this database in its [Data API settings](https://supabase.com/dashboard/project/_/integrations/data_api/settings).
 
+Azure holds a separate `ADMIN_TOTP_KEY` for encrypted administrator authenticator secrets. Transfer it through protected settings when restoring the application to a new App Service. Keep a protected copy alongside the other application secrets. Individual administrators can use their one-time recovery codes if their authenticator is unavailable.
+
 Leave `TRUSTED_PROXY_HOPS` unset or set it to `0` unless Azure ingress is restricted to the verified trusted proxies and you have confirmed how many append to `X-Forwarded-For`. With no trusted proxy count the service applies the shared global, account, and phone limits.

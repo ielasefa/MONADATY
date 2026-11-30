@@ -15,9 +15,9 @@ export async function GET(_request: NextRequest) {
     const dayAgo = new Date(now.getTime() - 86400000);
 
     const [totalRequests, blockedCount, slowCount, recentLogs, topIps] = await Promise.all([
-      prisma.rateLimitLog.count({ where: { createdAt: { gte: dayAgo } } }),
-      prisma.rateLimitLog.count({ where: { blocked: true, createdAt: { gte: dayAgo } } }),
-      prisma.rateLimitLog.count({ where: { duration: { gt: 1000 }, createdAt: { gte: hourAgo } } }),
+      prisma.rateLimitLog.aggregate({ where: { createdAt: { gte: dayAgo } }, _sum: { requestCount: true } }),
+      prisma.rateLimitLog.aggregate({ where: { blocked: true, createdAt: { gte: dayAgo } }, _sum: { requestCount: true } }),
+      prisma.rateLimitLog.aggregate({ where: { duration: { gt: 1000 }, createdAt: { gte: hourAgo } }, _sum: { requestCount: true } }),
       prisma.rateLimitLog.findMany({
         where: { createdAt: { gte: hourAgo } },
         orderBy: { createdAt: "desc" },
@@ -25,19 +25,19 @@ export async function GET(_request: NextRequest) {
       }),
       prisma.rateLimitLog.groupBy({
         by: ["ip"],
-        where: { createdAt: { gte: dayAgo }, blocked: true },
-        _count: true,
-        orderBy: { _count: { ip: "desc" } },
+        where: { createdAt: { gte: dayAgo }, blocked: true, ip: { not: "" } },
+        _sum: { requestCount: true },
+        orderBy: { _sum: { requestCount: "desc" } },
         take: 10,
       }),
     ]);
 
     return NextResponse.json({
-      totalRequests,
-      blockedCount,
-      slowCount,
+      totalRequests: totalRequests._sum.requestCount ?? 0,
+      blockedCount: blockedCount._sum.requestCount ?? 0,
+      slowCount: slowCount._sum.requestCount ?? 0,
       recentLogs,
-      topAttackers: topIps.map(i => ({ ip: i.ip, count: i._count })),
+      topAttackers: topIps.map(i => ({ ip: i.ip, count: i._sum.requestCount ?? 0 })),
     });
   } catch (err) {
     logError(err, "Failed to fetch rate limits:");

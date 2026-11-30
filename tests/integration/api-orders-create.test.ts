@@ -6,6 +6,7 @@ const mockRateLimit = vi.fn<(...args: unknown[]) => boolean>(() => false);
 const mockCreateOrder = vi.fn();
 const mockGetOrderByIdempotencyKey = vi.fn();
 const mockSendConfirmationEmail = vi.fn<(order: unknown) => Promise<void>>(() => Promise.resolve());
+const mockLogRateLimitResult = vi.fn();
 
 vi.mock("@/lib/csrf", () => ({
   requireOrigin: () => mockRequireOrigin(),
@@ -16,6 +17,9 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/shared-rate-limit", () => ({
   consumeRateLimit: async (...args: unknown[]) => ({ allowed: !mockRateLimit(...args), retryAfter: 60 }),
   getTrustedClientIp: () => null,
+}));
+vi.mock("@/lib/rate-limit-log", () => ({
+  logRateLimitResult: (...args: unknown[]) => mockLogRateLimitResult(...args),
 }));
 vi.mock("@/lib/orders", () => ({
   createOrder: (input: unknown) => mockCreateOrder(input),

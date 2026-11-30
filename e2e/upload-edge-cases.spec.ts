@@ -123,7 +123,7 @@ test("upload validation accepts every supported format and rejects every invalid
         name: `E2E-EdgeFormat-${Date.now()}`,
         slug: `e2e-edge-format-${Date.now()}`,
         regularPrice: "5.00 MAD",
-        stock: 1,
+        stock: 0,
         status: "Draft",
         images: validUploads.map((image, idx) => ({
           ...image,

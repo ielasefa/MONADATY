@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import { useTranslation } from "@/hooks/useTranslation";
+import { AdminTwoFactorPanel } from "@/components/admin/AdminTwoFactorPanel";
 
 type Section = "overview" | "2fa" | "api-keys" | "sessions" | "login-history" | "audit-logs" | "rate-limits";
 
@@ -110,10 +111,12 @@ export default function SecurityPage() {
           <div className="luxury-card p-6">
             <h3 className="font-semibold text-foreground">{t("two_factor_auth")}</h3>
             <p className="mt-1 text-sm text-muted">{t("two_factor_desc")}</p>
-            <button className="mt-3 btn-primary text-xs">{t("enable_2fa")}</button>
+            <button onClick={() => setSection("2fa")} className="mt-3 btn-primary text-xs">{t("enable_2fa")}</button>
           </div>
         </div>
       )}
+
+      {section === "2fa" && <AdminTwoFactorPanel />}
 
       {!loading && section === "audit-logs" && (
         <div className="rounded-card border border-line bg-card p-6">
