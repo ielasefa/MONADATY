@@ -25,7 +25,7 @@ async function login(page: Page) {
   await page.waitForURL(/\/admin\/dashboard/);
 }
 
-test("diagnose: create and delete product via API, verify consistency", async ({ page }) => {
+test("stocked products require archiving to preserve their records", async ({ page }) => {
   await login(page);
 
   const createResult = await page.evaluate(async () => {
@@ -59,15 +59,19 @@ test("diagnose: create and delete product via API, verify consistency", async ({
     return { status: res.status, body: await res.json() };
   }, createResult.id);
   console.log(`Delete response: ${deleteResult.status}`);
-  expect(deleteResult.status).toBe(200);
-  expect(deleteResult.body.success).toBe(true);
+  expect(deleteResult.status).toBe(409);
+  expect(deleteResult.body.code).toBe("PRODUCT_HAS_INVENTORY_HISTORY");
 
   const postGet = await page.evaluate(async (id: string) => {
     const res = await fetch(`/api/admin/products/${id}`);
-    return { status: res.status };
+    return { status: res.status, stock: (await res.json()).product?.stock };
   }, createResult.id);
   console.log(`Post-delete GET: ${postGet.status}`);
-  expect(postGet.status).toBe(404);
+  expect(postGet).toEqual({ status: 200, stock: 5 });
 
-  console.log("✅ DELETE CONSISTENCY VERIFIED");
+  const archived = await page.request.post("/api/admin/products/bulk", {
+    headers: { Origin: new URL(page.url()).origin },
+    data: { action: "archive", productIds: [createResult.id] },
+  });
+  expect(archived.status()).toBe(200);
 });

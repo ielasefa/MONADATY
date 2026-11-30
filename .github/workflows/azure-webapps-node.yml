@@ -434,6 +434,25 @@ jobs:
       - name: Verify the runtime can use the new schema
         run: npx tsx scripts/apply-order-item-cost-migration.ts --check-runtime
 
+      - name: Configure the administrator authenticator key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(az webapp config appsettings list --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+            --query "[?name=='ADMIN_TOTP_KEY'].value | [0]" --output tsv)"
+          if [ -z "$key" ] || [ "$key" = "None" ]; then
+            key="$(openssl rand -hex 32)"
+            echo "::add-mask::$key"
+            settings="$(mktemp)"
+            trap 'rm -- "$settings"' EXIT
+            ADMIN_TOTP_KEY="$key" node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify([{name:"ADMIN_TOTP_KEY",value:process.env.ADMIN_TOTP_KEY}]));' "$settings"
+            az webapp config appsettings set --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+              --settings "@$settings" --only-show-errors --output none
+          elif ! [[ "$key" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "::error::The existing administrator authenticator key is invalid"
+            exit 1
+          fi
+
       - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
         with:

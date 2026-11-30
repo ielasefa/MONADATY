@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidateTag, revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedAdmin } from "@/lib/auth";
-import { hasInventoryPermission } from "@/lib/inventory-api";
+import { authGuard, hasInventoryPermission } from "@/lib/inventory-api";
 import { requireAdmin } from "@/lib/auth-guard";
 import { requireOrigin } from "@/lib/csrf";
 import { logError } from "@/lib/logger";
-import { cleanupUnreferencedProductImages, markProductUploadsAttached } from "@/lib/product-upload-lifecycle";
+import { markProductUploadsAttached } from "@/lib/product-upload-lifecycle";
+import { deleteProducts } from "@/lib/product-deletion";
+import { readMoney } from "@/lib/money";
 
 const MIN_PRODUCT_NAME = 1;
 const MAX_SLUG = 255;
@@ -80,8 +82,7 @@ export async function POST(request: NextRequest) {
     }
 
     const cleanRegularPrice = String(regularPrice || "0.00 DH").trim();
-    const parsedRegular = parseFloat(cleanRegularPrice.replace(/[^0-9.]/g, ""));
-    if (isNaN(parsedRegular) || parsedRegular < 0) {
+    if ((readMoney(cleanRegularPrice) ?? -1) < 0) {
       return NextResponse.json({ error: "Invalid regular price" }, { status: 400 });
     }
 
@@ -91,6 +92,9 @@ export async function POST(request: NextRequest) {
     const cleanCostPrice = String(costPrice || "").trim()
       ? String(costPrice).trim()
       : "";
+    if ([cleanSalePrice, cleanCostPrice].some(price => price && (readMoney(price) ?? -1) < 0)) {
+      return NextResponse.json({ error: "Invalid sale price or cost price" }, { status: 400 });
+    }
     const finalStock = typeof stock === "number" ? Math.max(0, Math.floor(stock)) : 0;
     if (finalStock > 0) {
       const admin = await getAuthenticatedAdmin();
@@ -176,10 +180,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const originCheck = requireOrigin(request);
-  if (originCheck) return originCheck;
-  const authError = await requireAdmin();
-  if (authError) return authError;
+  const auth = await authGuard(request, "inventory");
+  if (auth instanceof NextResponse) return auth;
 
   let id: string | null = null;
 
@@ -193,27 +195,13 @@ export async function DELETE(request: NextRequest) {
     } catch {}
   }
 
-  if (!id) {
+  if (typeof id !== "string" || !id) {
     return NextResponse.json({ error: "Product ID is required" }, { status: 400 });
   }
 
   try {
-    const imagesToDelete = await prisma.$transaction(async (tx) => {
-      const existing = await tx.product.findUnique({ where: { id }, select: { id: true } });
-      if (!existing) return [];
-
-      const imgs = await tx.productImage.findMany({ where: { productId: id }, select: { publicId: true, url: true } });
-
-      await tx.orderItem.updateMany({
-        where: { productId: id },
-        data: { productId: null },
-      });
-
-      await tx.product.delete({ where: { id } });
-      return imgs;
-    });
-
-    await cleanupUnreferencedProductImages(imagesToDelete);
+    const blocked = await deleteProducts([id]);
+    if (blocked) return blocked;
 
     revalidateTag("landing");
     revalidatePath("/");

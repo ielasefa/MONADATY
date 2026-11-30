@@ -35,7 +35,7 @@ type CollectionOption = { id: string; name: string };
 type Pagination = { page: number; pageSize: number; total: number; totalPages: number };
 
 export default function ProductsPage() {
-  const { t } = useTranslation("admin");
+  const { t, lang } = useTranslation("admin");
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const queryString = searchParams.toString();
@@ -195,6 +195,14 @@ export default function ProductsPage() {
         body: JSON.stringify(payload),
       });
       const data = await response.json();
+      if (!response.ok && data.code === "PRODUCT_HAS_INVENTORY_HISTORY") {
+        toast.error({
+          ar: "أرشف المنتجات للاحتفاظ بالمخزون والطلبات والسجل.",
+          fr: "Archivez ces produits pour conserver le stock, les commandes et l’historique.",
+          en: "Archive these products to keep their stock, orders, and history.",
+        }[lang]);
+        return;
+      }
       if (!response.ok) throw new Error(data.error || "Bulk action failed");
       toast.success(`${t("bulk_action_completed", "Bulk action completed")}: ${bulkAction}`);
       setSelected(new Set());

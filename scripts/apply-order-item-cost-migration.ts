@@ -40,6 +40,19 @@ try {
       ELSE 'unexpected-table'
     END
   `);
+  const adminSecurityStatus = () => run("--command", `
+    SELECT CASE
+      WHEN to_regclass('public.two_factors') IS NULL OR to_regclass('public.rate_limit_logs') IS NULL THEN 'missing-table'
+      WHEN EXISTS (
+        SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+          AND (table_name, column_name) IN (('two_factors', 'lastUsedStep'), ('rate_limit_logs', 'requestCount'))
+          AND (data_type <> 'integer' OR is_nullable <> 'NO')
+      ) THEN 'unexpected-column'
+      WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+          AND (table_name, column_name) IN (('two_factors', 'lastUsedStep'), ('rate_limit_logs', 'requestCount'))) = 2 THEN 'ready'
+      ELSE 'needed'
+    END
+  `);
 
   function requireRestrictedRuntime() {
     const restricted = run("--command", `
@@ -87,7 +100,9 @@ try {
   if (before !== "ready" && before !== "needed") throw new Error(`Unexpected database schema: ${before}.`);
   const rateBefore = rateStatus();
   if (rateBefore !== "ready" && rateBefore !== "needed") throw new Error(`Unexpected rate limit schema: ${rateBefore}.`);
-  const needed = before === "needed" || rateBefore === "needed" || hasSupabaseApiAccess();
+  const securityBefore = adminSecurityStatus();
+  if (securityBefore !== "ready" && securityBefore !== "needed") throw new Error(`Unexpected admin security schema: ${securityBefore}.`);
+  const needed = before === "needed" || rateBefore === "needed" || securityBefore === "needed" || hasSupabaseApiAccess();
   if (process.argv.includes("--check-runtime")) {
     requireRestrictedRuntime();
     if (needed || run("--command", `
@@ -107,10 +122,11 @@ try {
       run("--single-transaction", "--command", "SET LOCAL lock_timeout = '5s'; SET LOCAL search_path = public;",
         ...(before === "needed" ? ["--file", "prisma/migrations/20261129100000_order_item_cost_snapshot/migration.sql"] : []),
         ...(rateBefore === "needed" ? ["--file", "prisma/migrations/20261129110000_shared_rate_limits/migration.sql"] : []),
+        ...(securityBefore === "needed" ? ["--file", "prisma/migrations/20261129120000_admin_totp_replay_protection/migration.sql"] : []),
         "--file", "scripts/restrict-supabase-data-api.sql",
         ...grant);
     }
-    if (status() !== "ready" || rateStatus() !== "ready" || hasSupabaseApiAccess()) {
+    if (status() !== "ready" || rateStatus() !== "ready" || adminSecurityStatus() !== "ready" || hasSupabaseApiAccess()) {
       throw new Error("Release schema or application permissions could not be verified.");
     }
     console.log("Release schema and database permissions verified.");

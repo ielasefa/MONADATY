@@ -5,10 +5,12 @@ import { Prisma } from "@/generated/prisma/client";
 import { allocateStockChange } from "@/lib/stock-allocation";
 import { randomUUID } from "node:crypto";
 import { requireAdmin } from "@/lib/auth-guard";
-import { hasInventoryPermission } from "@/lib/inventory-api";
+import { authGuard, hasInventoryPermission } from "@/lib/inventory-api";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { requireOrigin } from "@/lib/csrf";
 import { logError } from "@/lib/logger";
+import { deleteProducts } from "@/lib/product-deletion";
+import { readMoney } from "@/lib/money";
 import { cleanupUnreferencedProductImages, markProductUploadsAttached } from "@/lib/product-upload-lifecycle";
 
 const ALLOWED_STATUSES = ["Draft", "Active", "Hidden", "Archived"];
@@ -169,13 +171,15 @@ export async function PUT(
     }
 
     const cleanRegularPrice = String(regularPrice || "0.00 DH").trim();
-    const parsedRegular = parseFloat(cleanRegularPrice.replace(/[^0-9.]/g, ""));
-    if (isNaN(parsedRegular) || parsedRegular < 0) {
+    if ((readMoney(cleanRegularPrice) ?? -1) < 0) {
       return NextResponse.json({ error: "Invalid regular price" }, { status: 400 });
     }
 
     const cleanSalePrice = String(salePrice || "").trim() ? String(salePrice).trim() : "";
     const cleanCostPrice = String(costPrice || "").trim() ? String(costPrice).trim() : "";
+    if ([cleanSalePrice, cleanCostPrice].some(price => price && (readMoney(price) ?? -1) < 0)) {
+      return NextResponse.json({ error: "Invalid sale price or cost price" }, { status: 400 });
+    }
     if (stock !== undefined && (!Number.isInteger(stock) || stock < 0 || stock > 2147483647)) return NextResponse.json({ error: "Invalid stock quantity", code: "INVALID_STOCK" }, { status: 400 });
     if (expectedStock !== undefined && (!Number.isInteger(expectedStock) || expectedStock < 0)) return NextResponse.json({ error: "Invalid stock baseline", code: "INVALID_STOCK" }, { status: 400 });
     const stockChanged = stock !== undefined && stock !== expectedStock && stock !== existing.stock;
@@ -406,10 +410,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const originCheck = requireOrigin(request);
-  if (originCheck) return originCheck;
-  const authError = await requireAdmin();
-  if (authError) return authError;
+  const auth = await authGuard(request, "inventory");
+  if (auth instanceof NextResponse) return auth;
 
   const { id } = await params;
 
@@ -418,27 +420,8 @@ export async function DELETE(
   }
 
   try {
-    // 1. Delete DB records atomically
-    const imagesToDelete = await prisma.$transaction(async (tx) => {
-      const existing = await tx.product.findUnique({ where: { id }, select: { id: true } });
-      if (!existing) return [];
-
-      // Collect images before cascade delete
-      const imgs = await tx.productImage.findMany({ where: { productId: id }, select: { publicId: true, url: true } });
-
-      // Nullify order items referencing this product
-      await tx.orderItem.updateMany({
-        where: { productId: id },
-        data: { productId: null },
-      });
-
-      // Schema cascade handles: productVariant, productImage, productHistory
-      await tx.product.delete({ where: { id } });
-      return imgs;
-    });
-
-    // 2. Cleanup images after successful DB commit
-    await cleanupUnreferencedProductImages(imagesToDelete);
+    const blocked = await deleteProducts([id]);
+    if (blocked) return blocked;
 
     revalidateTag("landing");
     revalidatePath("/");

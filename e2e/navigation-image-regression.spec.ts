@@ -165,8 +165,11 @@ test("public client navigation matches a hard load without hydration, chunk, or 
     }));
     expect(serviceWorkerState).toEqual({ controlled: false, registrations: 0, legacyCaches: [] });
   } finally {
-    const deleted = await page.request.delete(`/api/admin/products/${product.id}`, { headers });
-    expect(deleted.status()).toBe(200);
+    const archived = await page.request.post("/api/admin/products/bulk", {
+      headers,
+      data: { action: "archive", productIds: [product.id] },
+    });
+    expect(archived.status()).toBe(200);
   }
 });
 

@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { allocateStockChange, restoreOrderAllocations } from "./stock-allocation";
 import { logError } from "./logger";
-import { formatMoney, parseMoney } from "./money";
+import { formatMoney, getProductPricing, parseMoney, readMoney } from "./money";
 import { resolveDatabaseProductImage } from "./product-images";
 
 type RawOrderItem = {
@@ -224,6 +224,7 @@ export async function createOrder(input: OrderCreateInput): Promise<OrderCreateR
               gallery: true,
               images: { select: { url: true, isCover: true, sortOrder: true } },
               price: true,
+              salePrice: true,
               costPrice: true,
               stock: true,
               available: true,
@@ -231,7 +232,9 @@ export async function createOrder(input: OrderCreateInput): Promise<OrderCreateR
             },
           })
         : [];
-      const productMap = new Map(products.map((p) => [p.id, p]));
+      const productMap = new Map(products.map((product) => [
+        product.id, { ...product, price: getProductPricing(product).price },
+      ]));
 
       let serverSubtotal = 0;
 
@@ -251,7 +254,11 @@ export async function createOrder(input: OrderCreateInput): Promise<OrderCreateR
             "OUT_OF_STOCK",
           );
         }
-        serverSubtotal += parseMoney(product.price) * item.quantity;
+        const unitAmount = readMoney(product.price);
+        if (unitAmount === null || unitAmount < 0) {
+          throw new OrderValidationError(`Product "${product.name}" has an invalid price`, "PRODUCT_UNAVAILABLE");
+        }
+        serverSubtotal += unitAmount * item.quantity;
       }
 
       let discountNum = 0;
@@ -270,11 +277,9 @@ export async function createOrder(input: OrderCreateInput): Promise<OrderCreateR
             "COUPON_INVALID",
           );
         }
-        discountNum = Math.min(
-          serverSubtotal,
-          parseMoney(coupon.discountAmount)
-            || (coupon.discountPercent > 0 ? (serverSubtotal * coupon.discountPercent) / 100 : 0),
-        );
+        const discount = parseMoney(coupon.discountAmount)
+          || (coupon.discountPercent > 0 ? (serverSubtotal * coupon.discountPercent) / 100 : 0);
+        discountNum = Math.max(0, Math.min(serverSubtotal, discount));
         const usage = await tx.coupon.updateMany({
           where: {
             id: coupon.id,

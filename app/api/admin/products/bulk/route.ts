@@ -5,7 +5,8 @@ import { requireAdmin } from "@/lib/auth-guard";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { requireOrigin } from "@/lib/csrf";
 import { logError } from "@/lib/logger";
-import { cleanupUnreferencedProductImages } from "@/lib/product-upload-lifecycle";
+import { deleteProducts } from "@/lib/product-deletion";
+import { hasInventoryPermission } from "@/lib/inventory-api";
 
 export async function POST(request: NextRequest) {
   const originCheck = requireOrigin(request);
@@ -22,30 +23,18 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { action, productIds, value } = body;
 
-    if (!Array.isArray(productIds) || productIds.length === 0) {
+    if (!Array.isArray(productIds) || productIds.length === 0 || productIds.length > 250 ||
+        !productIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 255)) {
       return NextResponse.json({ error: "No products selected" }, { status: 400 });
     }
 
     switch (action) {
       case "delete": {
-        // 1. Delete DB records atomically
-        const imagesToDelete = await prisma.$transaction(async (tx) => {
-          const imgs = await tx.productImage.findMany({
-            where: { productId: { in: productIds } },
-            select: { publicId: true, url: true },
-          });
-
-          await tx.orderItem.updateMany({
-            where: { productId: { in: productIds } },
-            data: { productId: null },
-          });
-
-          await tx.product.deleteMany({ where: { id: { in: productIds } } });
-          return imgs;
-        });
-
-        // 2. Cleanup images after successful DB commit
-        await cleanupUnreferencedProductImages(imagesToDelete);
+        if (!await hasInventoryPermission(admin, "inventory")) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const blocked = await deleteProducts(productIds);
+        if (blocked) return blocked;
         break;
       }
 

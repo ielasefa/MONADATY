@@ -2,6 +2,7 @@ import { Resend } from "resend";
 import fs from "fs";
 import { logInfo, logError } from "./logger";
 import { invoiceFilePath } from "./invoice-storage";
+import { escapeHtml } from "./email";
 
 const resend = process.env.RESEND_API_KEY
   ? new Resend(process.env.RESEND_API_KEY)
@@ -16,6 +17,7 @@ export async function sendInvoiceEmail(params: {
   invoicePath: string;
   orderNumber: string;
 }): Promise<void> {
+  if (!params.to.trim()) return;
   if (!resend || !FROM_EMAIL) {
     logInfo("Email: RESEND_API_KEY or EMAIL_FROM not set, skipping invoice email");
     return;
@@ -36,7 +38,7 @@ export async function sendInvoiceEmail(params: {
       });
     }
 
-    await resend.emails.send({
+    const { error } = await resend.emails.send({
       from: FROM_EMAIL,
       to: params.to,
       subject: `Your MONADATY Invoice — ${params.invoiceNumber}`,
@@ -51,7 +53,7 @@ export async function sendInvoiceEmail(params: {
 
           <h2 style="color: #fff; font-size: 20px; margin-bottom: 8px;">Invoice Ready</h2>
           <p style="color: #9B9B9B; font-size: 14px; line-height: 1.6; margin-bottom: 24px;">
-            Dear ${params.customerName},
+            Dear ${escapeHtml(params.customerName)},
           </p>
           <p style="color: #9B9B9B; font-size: 14px; line-height: 1.6; margin-bottom: 24px;">
             Your invoice <strong style="color: #D4B06A;">${params.invoiceNumber}</strong> for order <strong style="color: #fff;">${params.orderNumber}</strong> is ready.
@@ -78,6 +80,7 @@ export async function sendInvoiceEmail(params: {
       `,
       attachments: attachments.length > 0 ? attachments : undefined,
     });
+    if (error) throw new Error(`Resend rejected the invoice email (${error.name}).`);
   } catch (e) {
     logError(e, "Failed to send invoice email");
   }

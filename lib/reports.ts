@@ -1,11 +1,7 @@
 import { prisma } from "./prisma";
 import { groupCustomers } from "./customers";
+import { parseMoney as parsePrice } from "./money";
 import type { Prisma } from "@/generated/prisma/client";
-
-function parsePrice(val: string | null): number {
-  if (!val) return 0;
-  return parseFloat(val.replace(/[^0-9.]/g, "")) || 0;
-}
 
 function reportableOrderWhere(from: Date, to: Date): Prisma.OrderWhereInput {
   return {

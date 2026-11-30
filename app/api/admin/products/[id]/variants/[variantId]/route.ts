@@ -2,7 +2,7 @@ import { logError } from "@/lib/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth-guard";
-import { hasInventoryPermission } from "@/lib/inventory-api";
+import { authGuard, hasInventoryPermission } from "@/lib/inventory-api";
 import { getAuthenticatedAdmin } from "@/lib/auth";
 import { requireOrigin } from "@/lib/csrf";
 
@@ -121,27 +121,36 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string; variantId: string }> }
 ) {
-  const originCheck = requireOrigin(request);
-  if (originCheck) return originCheck;
-  const authError = await requireAdmin();
-  if (authError) return authError;
-
-  const admin = await getAuthenticatedAdmin();
-  if (!admin) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await authGuard(request, "inventory");
+  if (auth instanceof NextResponse) return auth;
+  const { admin } = auth;
 
   const { id, variantId } = await params;
 
   try {
-    const existing = await prisma.productVariant.findFirst({
-      where: { id: variantId, productId: id },
+    const existing = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM products WHERE id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM product_variants WHERE id = ${variantId} AND "productId" = ${id} FOR UPDATE`;
+      const variant = await tx.productVariant.findFirst({ where: { id: variantId, productId: id } });
+      if (!variant) return null;
+      const stock = await tx.productWarehouseStock.findFirst({ where: { productId: id, variantId }, select: { id: true } });
+      const movement = await tx.inventoryMovement.findFirst({ where: { productId: id, variantId }, select: { id: true } });
+      const purchase = await tx.purchaseOrderItem.findFirst({ where: { productId: id, variantId }, select: { id: true } });
+      const reservation = await tx.inventoryReservation.findFirst({ where: { productId: id, variantId }, select: { id: true } });
+      if (variant.stock !== 0 || stock || movement || purchase || reservation) return "inventory";
+      await tx.productVariant.delete({ where: { id: variant.id } });
+      return variant;
     });
     if (!existing) {
       return NextResponse.json({ error: "Variant not found" }, { status: 404 });
     }
 
-    await prisma.productVariant.delete({ where: { id: variantId } });
+    if (existing === "inventory") {
+      return NextResponse.json({
+        code: "VARIANT_HAS_INVENTORY_HISTORY",
+        error: "Mark this variant inactive to preserve its inventory records.",
+      }, { status: 409 });
+    }
 
     await logHistory({
       productId: id,

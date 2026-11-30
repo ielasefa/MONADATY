@@ -6,12 +6,20 @@ import { requireOrigin } from "@/lib/csrf";
 import { consumeRateLimit, getTrustedClientIp } from "@/lib/shared-rate-limit";
 import { createAuditLog } from "@/lib/audit";
 import { logError } from "@/lib/logger";
+import { logRateLimitResult } from "@/lib/rate-limit-log";
 
 export async function POST(request: Request) {
   const originCheck = requireOrigin(request);
   if (originCheck) return originCheck;
 
-  const ip = getTrustedClientIp(request) || "";
+  const startedAt = Date.now();
+  const ip = getTrustedClientIp(request);
+  const response = await changePassword(request, ip || "");
+  await logRateLimitResult("/api/admin/change-password", ip, response.status, startedAt);
+  return response;
+}
+
+async function changePassword(request: Request, ip: string) {
   try {
     const globalLimit = await consumeRateLimit("change-pw", "all", 120);
     if (!globalLimit.allowed) {
