@@ -26,14 +26,14 @@ jobs:
       GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
       GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
       MAINTENANCE_URL: ${{ secrets.DATABASE_MIGRATION_URL || secrets.DATABASE_URL }}
-      BACKUP_DIR: ${{ runner.temp }}/monadaty-monthly-backup
     steps:
       - uses: actions/checkout@v4
       - name: Check backup configuration
         shell: bash
         run: |
+          set -euo pipefail
           for setting in GOOGLE_DRIVE_ID GOOGLE_DRIVE_CLIENT_ID GOOGLE_DRIVE_CLIENT_SECRET GOOGLE_DRIVE_REFRESH_TOKEN; do
-            if [ -z "${!setting}" ]; then
+            if [ -z "${!setting:-}" ]; then
               echo "::error::Missing GitHub Secret: $setting"
               exit 1
             fi
@@ -42,6 +42,8 @@ jobs:
             echo "::error::Configure the PostgreSQL maintenance connection for backups"
             exit 1
           }
+          backup_dir="$(mktemp -d "$RUNNER_TEMP/monadaty-monthly-backup.XXXXXX")"
+          printf 'BACKUP_DIR=%s\n' "$backup_dir" >> "$GITHUB_ENV"
       - name: Sign in to Azure
         uses: azure/login@v2
         with:
@@ -141,6 +143,6 @@ jobs:
       - name: Upload to Google Drive and verify checksum
         run: npx tsx scripts/upload-google-drive.ts "$MONADATY_BACKUP_BUNDLE"
       - name: Remove temporary backup files
-        if: always()
+        if: always() && env.BACKUP_DIR != ''
         shell: bash
         run: rm -rf -- "$BACKUP_DIR"
