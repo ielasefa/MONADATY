@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
     inputs:
+      enable_maintenance_mode:
+        description: "Deploy and enable HTTP 500 maintenance mode without database or secret changes"
+        type: boolean
+        default: false
       apply_admin_delete_migration:
         description: "Back up production, apply the admin deletion migration, then deploy this release"
         required: true
@@ -132,6 +136,8 @@ jobs:
           mkdir -p deploy/.next
 
           cp -a .next/standalone/. deploy/
+          mv deploy/server.js deploy/next-server.js
+          cp scripts/azure-entrypoint.cjs deploy/server.js
 
           cp -a .next/static deploy/.next/static
 
@@ -305,18 +311,21 @@ jobs:
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_512A21CFD02A4B24A323A0028DCEFF84 }}
 
       - name: Set up Node.js for database backup and migration
+        if: inputs.enable_maintenance_mode != true
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - name: Install PostgreSQL client and project dependencies
+        if: inputs.enable_maintenance_mode != true
         run: |
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
           npm ci
 
       - name: Read the production database connection from Azure
+        if: inputs.enable_maintenance_mode != true
         env:
           AZURE_WEBAPP_NAME: ${{ env.AZURE_WEBAPP_NAME }}
         run: |
@@ -357,17 +366,18 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Check the release schema
+        if: inputs.enable_maintenance_mode != true
         id: release-schema
         run: npx tsx scripts/apply-order-item-cost-migration.ts
 
       - name: Back up production database before migration
-        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security)
         env:
           BACKUP_DIR: ${{ runner.temp }}/monadaty-production-backup
         run: BACKUP_SOURCE_DATABASE_URL="$DATABASE_URL" DATABASE_URL="$MAINTENANCE_URL" npx tsx scripts/backup-db.ts
 
       - name: Verify production backup archive
-        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security)
         env:
           BACKUP_DIR: ${{ runner.temp }}/monadaty-production-backup
         run: |
@@ -387,7 +397,7 @@ jobs:
           done
 
       - name: Encrypt production backup with the recovery certificate
-        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security)
         env:
           BACKUP_DIR: ${{ runner.temp }}/monadaty-production-backup
         run: |
@@ -402,7 +412,7 @@ jobs:
           test -s "$BACKUP_DIR/production-backup.sql.gz.cms"
 
       - name: Save only the encrypted production backup
-        if: steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (steps.release-schema.outputs.needed == 'true' || inputs.apply_admin_delete_migration || inputs.initialize_production_security)
         uses: actions/upload-artifact@v4
         with:
           name: monadaty-encrypted-pre-migration-${{ github.run_id }}
@@ -417,24 +427,27 @@ jobs:
         run: rm -rf -- "$BACKUP_DIR"
 
       - name: Apply the admin deletion database migration
-        if: inputs.apply_admin_delete_migration
+        if: inputs.enable_maintenance_mode != true && (inputs.apply_admin_delete_migration)
         run: DATABASE_URL="$MAINTENANCE_URL" npx tsx scripts/apply-admin-delete-migration.ts
 
       - name: Provision the restricted application login
-        if: inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (inputs.initialize_production_security)
         run: npx tsx scripts/provision-production-runtime.ts
 
       - name: Verify the Azure runtime database role
+        if: inputs.enable_maintenance_mode != true
         run: npx tsx scripts/apply-order-item-cost-migration.ts --check-role
 
       - name: Apply the release migrations
-        if: steps.release-schema.outputs.needed == 'true' || inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (steps.release-schema.outputs.needed == 'true' || inputs.initialize_production_security)
         run: DATABASE_URL="$MAINTENANCE_URL" npx tsx scripts/apply-order-item-cost-migration.ts --apply
 
       - name: Verify the runtime can use the new schema
+        if: inputs.enable_maintenance_mode != true
         run: npx tsx scripts/apply-order-item-cost-migration.ts --check-runtime
 
       - name: Configure the administrator authenticator key
+        if: inputs.enable_maintenance_mode != true
         shell: bash
         run: |
           set -euo pipefail
@@ -460,8 +473,42 @@ jobs:
           slot-name: Production
           package: ./deploy
 
+      - name: Enable maintenance and verify the live response
+        if: inputs.enable_maintenance_mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          resource_group="$(az webapp list --query "[?name=='${AZURE_WEBAPP_NAME}'].resourceGroup | [0]" --output tsv)"
+          test -n "$resource_group" && test "$resource_group" != "None"
+          az webapp config appsettings set --name "$AZURE_WEBAPP_NAME" --resource-group "$resource_group" \
+            --settings MAINTENANCE_MODE=true --only-show-errors --output none
+
+          body="$(mktemp)"
+          trap 'rm -f -- "$body"' EXIT
+          for attempt in $(seq 1 24); do
+            verified=true
+            for route in / /api/health/public /favicon.ico; do
+              if status="$(curl --silent --show-error --max-time 15 --output "$body" --write-out '%{http_code}' \
+                -H 'Cache-Control: no-cache' "https://monadaty.com${route}?maintenance=${GITHUB_RUN_ID}-${attempt}")" \
+                && [ "$status" = 500 ] && grep -Fq '<h1>Internal Server Error</h1>' "$body"; then
+                echo "$route returned HTTP $status"
+              else
+                verified=false
+              fi
+            done
+            if [ "$verified" = true ]; then
+              state="$(az webapp show --name "$AZURE_WEBAPP_NAME" --resource-group "$resource_group" --query state --output tsv)"
+              echo "Azure Web App state: $state"
+              test "$state" = Running
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The live domain did not return the maintenance page with HTTP 500"
+          exit 1
+
       - name: Activate the database login and new session signing key
-        if: inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (inputs.initialize_production_security)
         env:
           RELEASE_SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
         shell: bash
@@ -497,6 +544,7 @@ jobs:
           exit 1
 
       - name: Restart application and verify the live release
+        if: inputs.enable_maintenance_mode != true
         shell: bash
         run: |
           set -euo pipefail
@@ -523,7 +571,7 @@ jobs:
           exit 1
 
       - name: Verify production pages and require admin password renewal
-        if: inputs.initialize_production_security
+        if: inputs.enable_maintenance_mode != true && (inputs.initialize_production_security)
         shell: bash
         run: |
           set -euo pipefail
